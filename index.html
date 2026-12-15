@@ -28,7 +28,7 @@
 
 /* ================= Config ================= */
 let W = 1600; const H = 900, S = 1.25;          // wall texture units / backing scale
-const BUILD = '1797340033';   // changes on every deploy; the page reloads itself when it sees a newer one
+const BUILD = '1797340133';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
 const BAKED = [null, null];                 // paste exported JSON per layout here to ship a fixed alignment
 const Q0 = [[.08,.06],[.92,.06],[.92,.94],[.08,.94]];   // wall corners TL,TR,BR,BL (screen, normalized)
@@ -95,18 +95,19 @@ function geom() {
 }
 
 /* ================= Window geometry (obstacles) ================= */
-function archPath(x, y, w, h) {
-  const r = w / 2; c.beginPath(); c.moveTo(x, y + h); c.lineTo(x, y + r); c.arc(x + r, y + r, r, Math.PI, 0); c.lineTo(x + w, y + h); c.closePath();
+const ry = w => clamp(w.ar == null ? w.w / 2 : w.ar, 20, w.h - 20);   // height of the curved part: where the curve starts (springline) = y + ry
+function archPath(x, y, w, h, a) {
+  const r = w / 2; if (a == null) a = r; c.beginPath(); c.moveTo(x, y + h); c.lineTo(x, y + a); c.ellipse(x + r, y + a, r, a, 0, Math.PI, 0); c.lineTo(x + w, y + h); c.closePath();
 }
 function archPoint(s, w, off) {
-  const r = w.w / 2, Ls = w.h - r, total = 2 * Ls + Math.PI * r, d = s * total;
+  const r = w.w / 2, a = ry(w), Ls = w.h - a, Pe = Math.PI * (3 * (r + a) - Math.sqrt((3 * r + a) * (r + 3 * a))) / 2, total = 2 * Ls + Pe, d = s * total;
   if (d < Ls) return [w.x - off, w.y + w.h - d];
-  if (d < Ls + Math.PI * r) { const th = Math.PI + (d - Ls) / r; return [w.x + r + (r + off) * Math.cos(th), w.y + r + (r + off) * Math.sin(th)]; }
-  return [w.x + w.w + off, w.y + r + (d - Ls - Math.PI * r)];
+  if (d < Ls + Pe) { const th = Math.PI + (d - Ls) / Pe * Math.PI; return [w.x + r + (r + off) * Math.cos(th), w.y + a + (a + off) * Math.sin(th)]; }
+  return [w.x + w.w + off, w.y + a + (d - Ls - Pe)];
 }
 function sdfWin(w, x, y) {
-  const r = w.w / 2, cx = w.x + r, cy = w.y + r;
-  if (y < cy) return Math.hypot(x - cx, y - cy) - r;
+  const r = w.w / 2, a = ry(w), cx = w.x + r, cy = w.y + a, k = r / a;
+  if (y < cy) return (Math.hypot(x - cx, (y - cy) * k) - r) / Math.max(1, k);
   const dx = Math.abs(x - cx) - r, dy = y - (w.y + w.h);
   if (dx > 0 && dy > 0) return Math.hypot(dx, dy);
   return Math.max(dx, dy);
@@ -173,11 +174,11 @@ function depositWide(x, amt) {
   for (let k = -4; k <= 4; k++) { const j = i + k; if (j >= 0 && j < NB) heap[j] = Math.min(heap[j] + amt * wt[k + 4], 150); }
 }
 function crashCap(wi) {                       // the snow cap on an arch breaks loose and slides/falls down
-  const w = L.wins[wi], r = w.w / 2, cy = w.y + r, cx = w.x + r, R = r + GOFF + 12, bw = (w.w + 120) / CAPN;
+  const w = L.wins[wi], r = w.w / 2, cy = w.y + ry(w), cx = w.x + r, R = r + GOFF + 12, RY = ry(w) + GOFF + 12, bw = (w.w + 120) / CAPN;
   for (let b = 0; b < CAPN; b++) {
     const h = capH(wi, b); if (h < 1) continue;
     const x = w.x - 60 + (b + .5) * bw, dx = x - cx; cap[wi][b] = 0; if (Math.abs(dx) >= R * .97) continue;
-    const y = cy - Math.sqrt(R * R - dx * dx), n = Math.max(1, Math.round(h / 7));
+    const y = cy - RY * Math.sqrt(1 - dx * dx / (R * R)), n = Math.max(1, Math.round(h / 7));
     for (let k = 0; k < n; k++) chunks.push({ x: x + (Math.random() - .5) * bw, y: y + 3, vx: (dx === 0 ? 1 : Math.sign(dx)) * (30 + Math.random() * 110), vy: 0, m: h / n, r: 5 + h / n * 1.2, wait: Math.random() * .9 });
   }
   capStart[wi] = Date.now(); capInt[wi] = newCapInt();
@@ -216,7 +217,7 @@ function updateSnow(t, dt) {
         const vn = f.vx * ux + f.vy * uy; if (vn < 0) { f.vx -= 1.15 * vn * ux; f.vy -= 1.15 * vn * uy; }   // remove inward velocity, tiny bounce
         f.vx *= 1 - .8 * dt;                       // surface friction
         if (uy < -.9) f.vx += (Math.sign(f.x - (w.x + w.w / 2)) || 1) * 40 * dt;   // balanced on the crown: roll off to a side
-        if (uy < -.55 && f.y < w.y + w.w / 2 + 30 && Math.random() < .02) {
+        if (uy < -.55 && f.y < w.y + ry(w) + 30 && Math.random() < .02) {
           const b = clamp(Math.floor((f.x - (w.x - 60)) / ((w.w + 120) / CAPN)), 0, CAPN - 1);
           cap[wi][b] = Math.min(cap[wi][b] + 1.2, 5); f.y = -10; f.x = Math.random() * W; break;
         }
@@ -263,7 +264,7 @@ function drawFrontSnow() {        // every 4th flake falls in front of the garla
 }
 function drawGlassSnow(t) {       // snow seen falling through the window glass
   L.wins.forEach((w, wi) => {
-    c.save(); archPath(w.x, w.y, w.w, w.h); c.clip(); ga(.85); c.fillStyle = '#fff'; c.beginPath();
+    c.save(); archPath(w.x, w.y, w.w, w.h, ry(w)); c.clip(); ga(.85); c.fillStyle = '#fff'; c.beginPath();
     for (let i = 0; i < 110; i++) {
       const r = 1.8 + rnd(i + wi * 200 + 3) * 3.2, sp = 24 + r * 14;
       const y = w.y + ((t * sp + rnd(i + wi * 200 + 7) * w.h) % w.h), x = w.x + rnd(i + wi * 200) * w.w - 55 * Math.cos(t * .4 + y * .004) * (1.2 - r * .15) + Math.sin(t * 2.1 + i) * (5.4 - r) * 1.6;
@@ -279,19 +280,19 @@ function drawPile() {
   c.lineTo(W, H); c.closePath(); c.fill();
   c.beginPath(); for (const k of chunks) { c.moveTo(k.x + k.r, k.y); c.arc(k.x, k.y, k.r, 0, TAU); } c.fill();
   L.wins.forEach((w, wi) => {
-    const r = w.w / 2, cy = w.y + r, cx = w.x + r, R = r + GOFF + 12, bw = (w.w + 120) / CAPN;
+    const r = w.w / 2, cy = w.y + ry(w), cx = w.x + r, R = r + GOFF + 12, RY = ry(w) + GOFF + 12, bw = (w.w + 120) / CAPN;
     for (let b = 0; b < CAPN; b++) {
       const h = capH(wi, b); if (h < .5) continue;
       const x = w.x - 60 + (b + .5) * bw, dx = x - cx; if (Math.abs(dx) >= R * .97) continue;
-      const y = cy - Math.sqrt(R * R - dx * dx);
+      const y = cy - RY * Math.sqrt(1 - dx * dx / (R * R));
       c.beginPath(); c.ellipse(x, y + 3, bw * .85, h, 0, 0, TAU); c.fill();
     }
   });
 }
 
 /* ================= Window interiors ================= */
-function eachWin(fn) { L.wins.forEach((w, i) => { c.save(); c.translate(w.x, w.y); archPath(0, 0, w.w, w.h); c.clip(); fn(w, i); c.restore(); }); }
-function outlines(col, wdt, a) { if (bright) { col = '#ffffff'; wdt = 12; a = 1; } L.wins.forEach(w => glowStroke(() => archPath(w.x, w.y, w.w, w.h), col, wdt, a)); }
+function eachWin(fn) { L.wins.forEach((w, i) => { c.save(); c.translate(w.x, w.y); archPath(0, 0, w.w, w.h, ry(w)); c.clip(); fn(w, i); c.restore(); }); }
+function outlines(col, wdt, a) { if (bright) { col = '#ffffff'; wdt = 12; a = 1; } L.wins.forEach(w => glowStroke(() => archPath(w.x, w.y, w.w, w.h, ry(w)), col, wdt, a)); }
 
 function winCandle(t) {
   eachWin((w, i) => {
@@ -408,7 +409,7 @@ function archGarland(t) {
   for (const [wi, w] of L.wins.entries()) {
     // thick base rope
     c.strokeStyle = '#0a4a22'; c.lineWidth = 40;
-    c.beginPath(); archPath(w.x - GOFF, w.y - GOFF, w.w + 2 * GOFF, w.h + GOFF); c.stroke();
+    c.beginPath(); archPath(w.x - GOFF, w.y - GOFF, w.w + 2 * GOFF, w.h + GOFF, ry(w) + GOFF); c.stroke();
     const N = 230, pts = [];
     for (let i = 0; i <= N; i++) {
       const s = i / N, p = archPoint(s, w, GOFF), q1 = archPoint(Math.max(0, s - .004), w, GOFF), q2 = archPoint(Math.min(1, s + .004), w, GOFF);
@@ -518,7 +519,7 @@ function drawPanes(t) {
   sortedWins().forEach((w, wi) => {
     // fanlight: coloured wedges chase around the radial iron bars
     const hx = w.x + w.w * .52, hy = w.y + w.h * .27, R = w.w * .5, n = 14;
-    c.save(); archPath(w.x, w.y, w.w, w.h); c.clip();
+    c.save(); archPath(w.x, w.y, w.w, w.h, ry(w)); c.clip();
     for (let k = 0; k < n; k++) {
       const a0 = Math.PI + k * Math.PI / n + .02, a1 = Math.PI + (k + 1) * Math.PI / n - .02, ph = Math.sin(t * .9 - k * .55 + wi * 2);
       c.beginPath(); c.moveTo(hx, hy); c.arc(hx, hy, R, a0, a1); c.closePath();
@@ -655,7 +656,7 @@ function frame(now) {
   if (edit) {
     c.strokeStyle = bright ? '#00ffff' : 'rgba(0,255,255,.35)'; c.lineWidth = bright ? 3 : 1; c.beginPath();
     for (let x = 0; x <= W; x += 100) { c.moveTo(x, 0); c.lineTo(x, H); } for (let y = 0; y <= H; y += 100) { c.moveTo(0, y); c.lineTo(W, y); } c.stroke();
-    c.strokeStyle = '#fff'; c.lineWidth = 3; L.wins.forEach(w => { archPath(w.x, w.y, w.w, w.h); c.stroke(); });
+    c.strokeStyle = '#fff'; c.lineWidth = 3; L.wins.forEach(w => { archPath(w.x, w.y, w.w, w.h, ry(w)); c.stroke(); });
     c.strokeStyle = '#0ff'; c.lineWidth = 6; c.strokeRect(0, 0, W, H);
     c.strokeStyle = '#ff3b3b'; c.lineWidth = 5; c.strokeRect(L.mask.x, L.mask.y, L.mask.w, L.mask.h);
   }
@@ -670,10 +671,10 @@ function drawOverlay(now) {
   o.strokeStyle = '#0ff'; o.lineWidth = 2; o.beginPath(); QP.forEach((p, i) => i ? o.lineTo(p[0], p[1]) : o.moveTo(p[0], p[1])); o.closePath(); o.stroke();
   o.fillStyle = '#ff0'; QP.forEach(p => o.fillRect(p[0] - 8, p[1] - 8, 16, 16));
   o.fillStyle = '#f90'; L.wins.forEach(w => { const [x, y] = applyH(Hm, w.x + w.w, w.y + w.h); o.fillRect(x - 8, y - 8, 16, 16);
-    for (const [hx, hy] of [[w.x, w.y + w.h / 2], [w.x + w.w / 2, w.y]]) { const [qx, qy] = applyH(Hm, hx, hy); o.beginPath(); o.arc(qx, qy, 9, 0, TAU); o.fill(); } });
+    for (const [hx, hy] of [[w.x, w.y + w.h / 2], [w.x + w.w / 2, w.y], [w.x + w.w, w.y + ry(w)]]) { const [qx, qy] = applyH(Hm, hx, hy); o.beginPath(); o.arc(qx, qy, 9, 0, TAU); o.fill(); } });
   { const [x, y] = applyH(Hm, L.mask.x + L.mask.w, L.mask.y + L.mask.h); o.fillStyle = '#ff3b3b'; o.fillRect(x - 8, y - 8, 16, 16); }
   o.fillStyle = '#0f0'; o.font = '14px monospace';
-  o.fillText('layout ' + (layoutIdx + 1) + ': ' + DEFS[layoutIdx].name + ' (L / [ ] switch) · build ' + BUILD + (bright ? ' · BRIGHT' : '') + ' · B bright · EDIT · yellow = wall corners · orange = resize window (square = bottom-right, dots = left edge and top) · drag inside an arch = move it · red = pillar (drag inside it or shift-drag to move) · K pillar animation on/off · X export · I import · R restart scene + snow · Z reset layout · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
+  o.fillText('layout ' + (layoutIdx + 1) + ': ' + DEFS[layoutIdx].name + ' (L / [ ] switch) · build ' + BUILD + (bright ? ' · BRIGHT' : '') + ' · B bright · EDIT · yellow = wall corners · orange = resize window (square = bottom-right, dots = left edge, top, and the dot on the right edge sets where the curve starts) · drag inside an arch = move it · red = pillar (drag inside it or shift-drag to move) · K pillar animation on/off · X export · I import · R restart scene + snow · Z reset layout · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
 }
 
 /* ================= Interaction ================= */
@@ -685,7 +686,7 @@ ov.addEventListener('pointerdown', e => {
   let best = null, bd = 26;
   QP.forEach((p, k) => { const d = Math.hypot(p[0] - sx, p[1] - sy); if (d < bd) { bd = d; best = { kind: 'corner', k }; } });
   L.wins.forEach((w, i) => { const [x, y] = applyH(Hm, w.x + w.w, w.y + w.h), d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; best = { kind: 'resize', i }; }
-    [['rl', w.x, w.y + w.h / 2], ['rt', w.x + w.w / 2, w.y]].forEach(([kind, hx, hy]) => { const [qx, qy] = applyH(Hm, hx, hy), d2 = Math.hypot(qx - sx, qy - sy); if (d2 < bd) { bd = d2; best = { kind, i }; } }); });
+    [['rl', w.x, w.y + w.h / 2], ['rt', w.x + w.w / 2, w.y], ['ra', w.x + w.w, w.y + ry(w)]].forEach(([kind, hx, hy]) => { const [qx, qy] = applyH(Hm, hx, hy), d2 = Math.hypot(qx - sx, qy - sy); if (d2 < bd) { bd = d2; best = { kind, i }; } }); });
   { const m = L.mask, [x, y] = applyH(Hm, m.x + m.w, m.y + m.h), d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; best = { kind: 'mresize' }; } }
   if (!best) {
     const [x, y] = toWall(sx, sy), m = L.mask, inM = x >= m.x && x <= m.x + m.w && y >= m.y && y <= m.y + m.h;
@@ -700,9 +701,10 @@ ov.addEventListener('pointermove', e => {
   if (!ptr.auto && Math.hypot(ptr.vx, ptr.vy) > 14) sparks.push({ x, y, vx: (Math.random() - .5) * 80, vy: -10, life: .8, col: PAL[Math.floor(Math.random() * 5)], sz: 8 });
   if (!drag) return;
   if (drag.kind === 'corner') { L.q[drag.k] = [sx / VW, sy / VH]; }
-  else if (drag.kind === 'resize') { const w = L.wins[drag.i]; w.w = Math.max(80, x - w.x); w.h = Math.max(w.w / 2 + 40, y - w.y); }
+  else if (drag.kind === 'resize') { const w = L.wins[drag.i]; w.w = Math.max(80, x - w.x); w.h = Math.max(ry(w) + 40, y - w.y); }
   else if (drag.kind === 'rl') { const w = L.wins[drag.i], right = w.x + w.w; w.w = Math.max(80, right - x); w.x = right - w.w; }                 // left edge
-  else if (drag.kind === 'rt') { const w = L.wins[drag.i], bottom = w.y + w.h; w.h = Math.max(w.w / 2 + 40, bottom - y); w.y = bottom - w.h; }   // top (crown)
+  else if (drag.kind === 'ra') { const w = L.wins[drag.i]; w.ar = clamp(y - w.y, 20, w.h - 20); }   // where the curve starts
+  else if (drag.kind === 'rt') { const w = L.wins[drag.i], bottom = w.y + w.h; w.h = Math.max(ry(w) + 40, bottom - y); w.y = bottom - w.h; }   // top (crown)
   else if (drag.kind === 'mresize') { const m = L.mask; m.w = Math.max(20, x - m.x); m.h = Math.max(40, y - m.y); }
   else if (drag.kind === 'mmove') { const m = L.mask; m.x += x - drag.lx; m.y += y - drag.ly; drag.lx = x; drag.ly = y; }
   else { const w = L.wins[drag.i]; w.x += x - drag.lx; w.y += y - drag.ly; drag.lx = x; drag.ly = y; }
