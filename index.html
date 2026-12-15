@@ -27,8 +27,8 @@
 'use strict';
 
 /* ================= Config ================= */
-const W = 1600, H = 900, S = 1.25;          // wall texture units / backing scale
-const BUILD = '1797327625';   // changes on every deploy; the page reloads itself when it sees a newer one
+let W = 1600; const H = 900, S = 1.25;          // wall texture units / backing scale
+const BUILD = '1797328657';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
 const BAKED = [null, null];                 // paste exported JSON per layout here to ship a fixed alignment
 const Q0 = [[.08,.06],[.92,.06],[.92,.94],[.08,.94]];   // wall corners TL,TR,BR,BL (screen, normalized)
@@ -36,15 +36,16 @@ const DEFS = [
   { name: 'ONE WINDOW + PILLAR ON THE RIGHT', key: 'xmas-wall-v3', q: Q0,
     wins: [{ x: 450, y: 200, w: 340, h: 620 }],
     mask: { x: 1005, y: 0, w: 150, h: 900 } },
-  { name: 'TWO WINDOWS + PILLAR ON THE LEFT', key: 'xmas-wall-v3b', q: Q0,
-    wins: [{ x: 487, y: 260, w: 298, h: 416 }, { x: 887, y: 260, w: 298, h: 416 }],
-    mask: { x: 20, y: 0, w: 166, h: 900 } }
+  // measured from the photo of the projector's red box (1267x908 px => 1256x900 wall units; window wood frames)
+  { name: 'TWO WINDOWS (NO PILLAR)', key: 'xmas-wall-v4b', q: Q0, W: 1256,
+    wins: [{ x: 143, y: 211, w: 414, h: 577 }, { x: 681, y: 203, w: 438, h: 595 }],
+    mask: { x: 0, y: 0, w: 0, h: 900 } }
 ];
 const clone = o => JSON.parse(JSON.stringify(o));
 let layoutIdx = 0, L = clone(DEFS[0]);
 try { const v = new URLSearchParams(location.search).get('layout') || localStorage.getItem('xmas-layout'); layoutIdx = v === '2' ? 1 : 0; } catch (e) {}
 function loadLayout(n) {
-  layoutIdx = n; L = clone(DEFS[n]);
+  layoutIdx = n; L = clone(DEFS[n]); W = DEFS[n].W || 1600;
   try { const s = BAKED[n] || JSON.parse(localStorage.getItem(DEFS[n].key) || 'null'); if (s && s.q && s.wins && s.wins.length === DEFS[n].wins.length) { L = s; if (!L.mask) L.mask = clone(DEFS[n].mask); } } catch (e) {}
   try { localStorage.setItem('xmas-layout', n + 1); } catch (e) {}
 }
@@ -149,7 +150,7 @@ const flakes = Array.from({ length: 520 }, (_, i) => {
   const r = 1.8 + rnd(i + 9) * 3.2;               // bigger flake = heavier/closer: falls faster, follows wind less
   return { x: rnd(i) * W, y: rnd(i + 5) * H, r, ph: rnd(i + 40) * 10, term: 24 + r * 14, k: clamp(2.4 - r * .3, .8, 2.2), fl: (5.4 - r) * 3.2, vx: 0, vy: 24 + r * 14 };
 });
-const BIN = 8, NB = Math.ceil(W / BIN) + 1, heap = new Float32Array(NB);
+const BIN = 8, heap = new Float32Array(Math.ceil(1700 / BIN) + 2); let NB = Math.ceil(W / BIN) + 1;
 const heapAt = x => heap[clamp(Math.floor(x / BIN), 0, NB - 1)];
 const TURBO = params.has('turbo') ? 25 : 1, CAPN = 48, cap = [new Float32Array(CAPN), new Float32Array(CAPN)];
 const PILE_MIN = parseFloat(params.get('pilemin')) || 180;            // minutes for the ground pile to reach half the wall
@@ -181,7 +182,18 @@ function crashCap(wi) {                       // the snow cap on an arch breaks 
   }
   capStart[wi] = Date.now(); capInt[wi] = newCapInt();
 }
-for (let i = 0; i < NB; i++) heap[i] = 22 + 9 * Math.sin(i * .17) + 6 * Math.sin(i * .41 + 1);   // start with a visible drift
+const seedHeap = () => { heap.fill(0); for (let i = 0; i < NB; i++) heap[i] = 22 + 9 * Math.sin(i * .17) + 6 * Math.sin(i * .41 + 1); };   // start with a visible drift
+seedHeap();
+function resetScene() {                              // restart snow build-up: pile, arch caps, falling snow
+  pileStart = Date.now(); try { localStorage.setItem(pileKey, pileStart); } catch (err) {}
+  seedHeap(); chunks.length = 0; cap.forEach(a => a.fill(0));
+  for (let i = 0; i < 2; i++) { capInt[i] = newCapInt(); capStart[i] = Date.now() - capInt[i] * (.1 + .4 * Math.random()); }
+  flakes.forEach((f, i) => { f.x = Math.random() * W; f.y = Math.random() * H; f.vx = 0; f.vy = f.term; });
+}
+function applySize() {                               // the wall canvas follows the layout's aspect ratio
+  wall.width = W * S; wall.height = H * S; wall.style.width = W + 'px'; wall.style.height = H + 'px';
+  NB = Math.ceil(W / BIN) + 1; ptr.x = W / 2; resetScene();
+}
 function updateSnow(t, dt) {
   const wins = L.wins;
   pileBase = (H / 2 - 40) * clamp((Date.now() - pileStart) / (PILE_MIN * 60000), 0, 1);
@@ -336,7 +348,7 @@ function lightBulb(x, y, i, t) {
   glow(x, y, 20 + 9 * b, PAL[Math.floor(i) % PAL.length], b);
 }
 function obstacles() {                              // windows + pillar, left to right
-  return [...L.wins.map(w => ({ x: w.x, w: w.w, top: w.y })), { x: L.mask.x, w: L.mask.w, top: 200 }].sort((a, b) => a.x - b.x);
+  return [...L.wins.map(w => ({ x: w.x, w: w.w, top: w.y })), ...(L.mask.w > 0 ? [{ x: L.mask.x, w: L.mask.w, top: 200 }] : [])].sort((a, b) => a.x - b.x);
 }
 function scLights(t) {
   const ob = obstacles(), win = [...L.wins].sort((a, b) => a.x - b.x);
@@ -473,7 +485,7 @@ function archGarland(t) {
 /* ================= Pillar: animated candy-cane column (opaque, so wall content never shows on it) ================= */
 let pillarOn = true;
 function drawPillar(t) {
-  const m = L.mask;
+  const m = L.mask; if (m.w <= 0) return;
   c.save(); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
   c.beginPath(); c.rect(m.x, m.y, m.w, m.h); c.clip();
   c.fillStyle = '#04080f'; c.fillRect(m.x, m.y, m.w, m.h);
@@ -558,7 +570,7 @@ function drawOverlay(now) {
   o.fillStyle = '#f90'; L.wins.forEach(w => { const [x, y] = applyH(Hm, w.x + w.w, w.y + w.h); o.fillRect(x - 8, y - 8, 16, 16); });
   { const [x, y] = applyH(Hm, L.mask.x + L.mask.w, L.mask.y + L.mask.h); o.fillStyle = '#ff3b3b'; o.fillRect(x - 8, y - 8, 16, 16); }
   o.fillStyle = '#0f0'; o.font = '14px monospace';
-  o.fillText('layout ' + (layoutIdx + 1) + ': ' + DEFS[layoutIdx].name + ' (L / [ ] switch) · build ' + BUILD + (bright ? ' · BRIGHT' : '') + ' · B bright · EDIT · yellow = wall corners · orange = resize window · drag inside an arch = move it · red = pillar (drag inside it or shift-drag to move) · K pillar animation on/off · X export · I import · R reset · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
+  o.fillText('layout ' + (layoutIdx + 1) + ': ' + DEFS[layoutIdx].name + ' (L / [ ] switch) · build ' + BUILD + (bright ? ' · BRIGHT' : '') + ' · B bright · EDIT · yellow = wall corners · orange = resize window · drag inside an arch = move it · red = pillar (drag inside it or shift-drag to move) · K pillar animation on/off · X export · I import · R restart scene + snow · Z reset layout · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
 }
 
 /* ================= Interaction ================= */
@@ -597,14 +609,14 @@ addEventListener('keydown', e => {
   else if (k === 'f') toggleFs();
   else if (k === 'b') bright = !bright;
   else if (k === 'k') pillarOn = !pillarOn;                  // K: pillar animation on/off (off = plain black, no light)
-  else if (k === 'p') { pileStart = Date.now(); try { localStorage.setItem(pileKey, pileStart); } catch (err) {} heap.fill(0); }
+  else if (k === 'r' || k === 'p') resetScene();             // R / P: restart the scene (snow pile, arch caps and falling snow start over)
   else if (k >= '0' && k <= '4') lockScene = parseInt(k, 10) - 1;
   else if (k === 'x') prompt('Layout JSON (copy):', JSON.stringify({ q: L.q.map(p => p.map(v => +v.toFixed(4))), wins: L.wins.map(w => ({ x: Math.round(w.x), y: Math.round(w.y), w: Math.round(w.w), h: Math.round(w.h) })), mask: { x: Math.round(L.mask.x), y: Math.round(L.mask.y), w: Math.round(L.mask.w), h: Math.round(L.mask.h) } }));
   else if (k === 'i') { try { const s = JSON.parse(prompt('Paste layout JSON:')); if (s.q && s.wins && s.wins.length === DEFS[layoutIdx].wins.length) { L = s; if (!L.mask) L.mask = clone(DEFS[layoutIdx].mask); save(); } } catch (err) {} }
-  else if (k === 'r' && confirm('Reset layout?')) { L = clone(DEFS[layoutIdx]); save(); }
-  else if (k === 'l') loadLayout(1 - layoutIdx);              // L: switch between the two layouts
-  else if (k === '[') loadLayout(0);
-  else if (k === ']') loadLayout(1);
+  else if (k === 'z' && confirm('Reset this layout to its defaults?')) { L = clone(DEFS[layoutIdx]); save(); }
+  else if (k === 'l') { loadLayout(1 - layoutIdx); applySize(); }              // L: switch between the two layouts
+  else if (k === '[') { loadLayout(0); applySize(); }
+  else if (k === ']') { loadLayout(1); applySize(); }
 });
 
 function toggleFs() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
