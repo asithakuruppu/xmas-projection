@@ -28,7 +28,7 @@
 
 /* ================= Config ================= */
 let W = 1600; const H = 900, S = 1.25;          // wall texture units / backing scale
-const BUILD = '1797329597';   // changes on every deploy; the page reloads itself when it sees a newer one
+const BUILD = '1797340033';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
 const BAKED = [null, null];                 // paste exported JSON per layout here to ship a fixed alignment
 const Q0 = [[.08,.06],[.92,.06],[.92,.94],[.08,.94]];   // wall corners TL,TR,BR,BL (screen, normalized)
@@ -357,7 +357,7 @@ function scLights(t) {
   swag(px, py, W, 40, 110, 18, t, 3);
   for (const w of L.wins) { const n = 60; for (let i = 0; i < n; i++) { const [x, y] = archPoint(i / n, w, 18); lightBulb(x, y, i * 1.5, t * 1.2); } }
   // light droplets hanging in the gaps between neighbouring obstacles
-  for (let g = 0; g + 1 < ob.length; g++) {
+  for (let g = 0; !detail() && g + 1 < ob.length; g++) {
     const gw = ob[g + 1].x - (ob[g].x + ob[g].w); if (gw < 60) continue;
     const mx = ob[g].x + ob[g].w + gw / 2, y0 = 220;
     for (let k = 0; k < 5; k++) lightBulb(mx + (k - 2) * 16, y0 + k * 38 + Math.sin(t * 2 + k + g) * 4, k * 2, t);
@@ -508,6 +508,107 @@ function drawPillar(t) {
   c.restore();
 }
 
+/* ================= Layout 2 details: panes, fanlights, cable, plants, animation bar =================
+   Positions are fractions of each window rectangle (measured from the projector photo), so they follow the calibration. */
+const detail = () => layoutIdx === 1 && L.wins.length === 2;
+const sortedWins = () => [...L.wins].sort((a, b) => a.x - b.x);
+function winPanes(w) { return [[.10, .35, .42, .93], [.58, .35, .90, .93]].map(([a, b, e, d]) => ({ x: w.x + w.w * a, y: w.y + w.h * b, w: w.w * (e - a), h: w.h * (d - b) })); }
+const PANE_HUES = [42, 200, 130, 355];          // gold, ice, green, red: slowly rotated per pane
+function drawPanes(t) {
+  sortedWins().forEach((w, wi) => {
+    // fanlight: coloured wedges chase around the radial iron bars
+    const hx = w.x + w.w * .52, hy = w.y + w.h * .27, R = w.w * .5, n = 14;
+    c.save(); archPath(w.x, w.y, w.w, w.h); c.clip();
+    for (let k = 0; k < n; k++) {
+      const a0 = Math.PI + k * Math.PI / n + .02, a1 = Math.PI + (k + 1) * Math.PI / n - .02, ph = Math.sin(t * .9 - k * .55 + wi * 2);
+      c.beginPath(); c.moveTo(hx, hy); c.arc(hx, hy, R, a0, a1); c.closePath();
+      ga(bright ? .8 : .16 + .22 * Math.max(0, ph)); c.fillStyle = hueHex(PANE_HUES[(k + wi) % 4] + t * 4); c.fill();
+    }
+    c.restore();
+    glow(hx, hy, 46 + 8 * Math.sin(t * 2 + wi), '#ffd23b', .55 + .3 * Math.sin(t * 1.3 + wi));
+    // casement panes
+    winPanes(w).forEach((p, pi) => {
+      const i = wi * 2 + pi, hue = PANE_HUES[Math.floor(t / 40 + i) % 4], hue2 = PANE_HUES[(Math.floor(t / 40 + i) + 1) % 4], f = (t / 40 + i) % 1;
+      const mix = sm(clamp((f - .75) / .25, 0, 1)), g = c.createLinearGradient(0, p.y, 0, p.y + p.h);
+      g.addColorStop(0, hueHex(hue + (hue2 - hue) * mix)); g.addColorStop(1, hueHex(hue + 25 + (hue2 - hue) * mix));
+      c.save(); c.beginPath(); c.rect(p.x, p.y, p.w, p.h); c.clip();
+      ga(bright ? .7 : .2 + .1 * Math.sin(t * .7 + i)); c.fillStyle = g; c.fillRect(p.x, p.y, p.w, p.h);
+      // frost glints creeping around the pane edge
+      for (let k = 0; k < 22; k++) {
+        const u = (k / 22 + t * .004 + rnd(i * 50 + k) * .02) % 1, per = 2 * (p.w + p.h), d = u * per; let x, y;
+        if (d < p.w) { x = p.x + d; y = p.y + 6; } else if (d < p.w + p.h) { x = p.x + p.w - 6; y = p.y + d - p.w; } else if (d < 2 * p.w + p.h) { x = p.x + p.w - (d - p.w - p.h); y = p.y + p.h - 6; } else { x = p.x + 6; y = p.y + p.h - (d - 2 * p.w - p.h); }
+        glow(x, y, 12, '#cfe8ff', .25 + .75 * Math.max(0, Math.sin(t * 2.2 + k * 1.9 + i)));
+      }
+      // a bauble swinging from the transom
+      const L2 = p.h * .28 + 20 * Math.sin(i), th = Math.sin(t * .9 + i * 1.7) * .22, bx = p.x + p.w / 2 + Math.sin(th) * L2, by = p.y + Math.cos(th) * L2, col = PAL[(i + 1) % 5];
+      ga(.7); c.strokeStyle = '#f2e6b8'; c.lineWidth = 2; c.beginPath(); c.moveTo(p.x + p.w / 2, p.y); c.lineTo(bx, by); c.stroke();
+      glow(bx, by, 46, col, .6); ga(1); c.fillStyle = col; c.beginPath(); c.arc(bx, by, 15, 0, TAU); c.fill(); glow(bx - 4, by - 4, 9, '#ffffff', .9);
+      c.restore();
+    });
+  });
+}
+function cablePos() {                            // the dangling cable/plug between the windows
+  const [a, b] = sortedWins(), x = (a.x + a.w + b.x) / 2 + 8, top = (a.y + b.y) / 2, hh = (a.h + b.h) / 2;
+  return { x, y0: top - 20, y1: top + hh * .38 };
+}
+function drawCable(t) {                          // turned into a string of fairy lights ending in a glowing bauble
+  const k = cablePos();
+  for (let y = k.y0, i = 0; y < k.y1; y += 30, i++) lightBulb(k.x, y, i * 1.3, t);
+  const col = PAL[Math.floor(t / 6) % 5]; glow(k.x, k.y1 + 4, 64 + 10 * Math.sin(t * 2.4), col, .55); glow(k.x, k.y1 + 4, 22, '#ffffff', .85);
+}
+function plantList() {                           // two potted plants standing in front of the wall (measured from the photo)
+  const [a, b] = sortedWins(), top = Math.max(H - 70, Math.max(a.y + a.h, b.y + b.h) + 6);
+  return [[a, .895], [b, .715]].map(([w, f]) => ({ cx: w.x + w.w * f, rx: w.w * .25, top }));
+}
+function barRect() {
+  const sill = Math.max(...L.wins.map(w => w.y + w.h)), y0 = sill + 14, y1 = H - 10;
+  return y1 - y0 >= 40 ? { x: 14, y: y0, w: W - 28, h: y1 - y0 } : null;
+}
+function drawBar(t) {                            // "North Pole Express": scrolling pine forest, a little train, chasing lights
+  const r = barRect(); if (!r) return;
+  c.save(); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  c.beginPath(); c.roundRect(r.x, r.y, r.w, r.h, 10); c.clip();
+  const bg = c.createLinearGradient(0, r.y, 0, r.y + r.h); bg.addColorStop(0, '#0b1a4a'); bg.addColorStop(1, '#0a3a3a'); c.fillStyle = bg; c.fillRect(r.x, r.y, r.w, r.h);
+  const s = r.h / 80, gy = r.y + r.h * .86;
+  for (let i = 0; i < 40; i++) { const x = r.x + rnd(i + 900) * r.w, y = r.y + 8 + rnd(i + 940) * r.h * .5; c.globalAlpha = .3 + .7 * Math.max(0, Math.sin(t * 2 + i * 2.3)); c.fillStyle = '#fff'; c.fillRect(x, y, 2, 2); }
+  c.globalAlpha = 1;
+  for (let layer = 0; layer < 2; layer++) {       // parallax pines
+    const sp = layer ? 14 : 6, sz = (layer ? 30 : 20) * s * .8, gap = layer ? 74 : 52; c.fillStyle = layer ? '#1c7a46' : '#134d5a';
+    const off = (t * sp) % gap;
+    for (let x = r.x - gap + off; x < r.x + r.w + gap; x += gap) {
+      const hh = sz * (.8 + rnd(Math.floor((x - off) / gap) + layer * 70) * .5); c.beginPath(); c.moveTo(x, gy - hh); c.lineTo(x + hh * .38, gy); c.lineTo(x - hh * .38, gy); c.fill();
+    }
+  }
+  c.fillStyle = '#e9f2ff'; c.fillRect(r.x, gy, r.w, r.y + r.h - gy);                            // snowy track bed
+  c.fillStyle = '#6b6f80'; c.fillRect(r.x, gy + 2 * s, r.w, 2 * s);
+  const len = 330 * s, cyc = r.w + len + 60, tx = r.x - len + (t * 38) % cyc;                // train, front at tx+len
+  const car = (x, col, gift) => {
+    c.fillStyle = col; c.fillRect(x, gy - 22 * s, 50 * s, 18 * s);
+    if (gift) { c.fillStyle = '#ffd23b'; c.fillRect(x + 22 * s, gy - 22 * s, 6 * s, 18 * s); c.fillRect(x, gy - 15 * s, 50 * s, 4 * s); }
+    c.fillStyle = '#222'; for (const wx of [10, 40]) { c.beginPath(); c.arc(x + wx * s, gy - 2 * s, 4.5 * s, 0, TAU); c.fill(); }
+  };
+  [['#c1272d', 1], ['#1f9d55', 1], ['#2a6fdb', 1], ['#e0a400', 1]].forEach(([col, g2], i) => { car(tx + (i * 58) * s, col, g2); if (i) { c.fillStyle = '#999'; c.fillRect(tx + (i * 58 - 8) * s, gy - 10 * s, 8 * s, 2 * s); } });
+  const ex = tx + 236 * s; c.fillStyle = '#222'; c.fillRect(ex, gy - 28 * s, 64 * s, 24 * s); c.fillStyle = '#c1272d'; c.fillRect(ex + 36 * s, gy - 40 * s, 28 * s, 36 * s);
+  c.fillStyle = '#ffd23b'; c.fillRect(ex + 8 * s, gy - 40 * s, 10 * s, 12 * s); c.fillStyle = '#ffe9a8'; c.fillRect(ex + 42 * s, gy - 34 * s, 14 * s, 12 * s);
+  c.fillStyle = '#222'; for (const wx of [14, 36, 56]) { c.beginPath(); c.arc(ex + wx * s, gy - 3 * s, 5.5 * s, 0, TAU); c.fill(); }
+  c.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 9; i++) { const age = ((t * .5 + i / 9) % 1), px = ex + 13 * s - age * 90 * s, py = gy - 44 * s - age * 40 * s; glow(px, py, (8 + age * 18) * s, '#ffffff', (1 - age) * .6); }
+  glow(ex + 64 * s, gy - 18 * s, 30 * s, '#ffe9a8', .8);
+  for (let x = r.x + 10, i = 0; x < r.x + r.w; x += 30, i++) { lightBulb(x, r.y + 7, i, t); lightBulb(x + 15, r.y + r.h - 7, i + 5, t); }   // marching light rails
+  c.restore();
+}
+function drawPlants(t) {                         // keep light off the leaves, then rest a little snow on them
+  c.save(); c.globalAlpha = 1;
+  for (const p of plantList()) {
+    const ry = H + 8 - p.top; c.globalCompositeOperation = 'source-over'; c.fillStyle = '#000'; c.beginPath(); c.ellipse(p.cx, H + 8, p.rx, ry, 0, Math.PI, 0); c.fill();
+    c.globalCompositeOperation = 'lighter';
+    const cap = 3 + 5 * clamp(pileBase / (H / 2), 0, 1);
+    c.strokeStyle = '#f2f7ff'; c.lineWidth = cap; c.lineCap = 'round'; c.beginPath(); c.ellipse(p.cx, H + 8, p.rx + 2, ry + 2, 0, Math.PI * 1.15, Math.PI * 1.85); c.stroke();
+    for (let i = 0; i < 9; i++) { const a = Math.PI * (1.12 + .76 * i / 8); glow(p.cx + Math.cos(a) * (p.rx + 4), H + 8 + Math.sin(a) * (ry + 4), 12, PAL[i % 5], .2 + .8 * Math.max(0, Math.sin(t * 2.6 - i * .9))); }
+  }
+  c.restore();
+}
+
 /* ================= Overlay effects (always on) ================= */
 function drawFx(t, dt) {
   // pulses
@@ -545,10 +646,11 @@ function frame(now) {
   if (eL > .01) { A = eL; scLights(t); }
   if (eR > .01) { A = eR; scRipples(t); }
   if (eO > .01) { A = eO; scOrn(t, dt); }
+  if (detail()) { A = 1; drawPanes(t); drawCable(t); }
   A = 1; c.save(); c.translate(Math.sin(t / 137) * 4, Math.cos(t / 113) * 4); outlines('#ffe2b0', 4, .8); c.restore();
   A = 1; c.globalCompositeOperation = 'source-over';
   c.save(); c.translate(Math.sin(t / 137) * 4, Math.cos(t / 113) * 4); archGarland(t); c.restore();   // slow pixel-orbit against burn-in
-  drawFrontSnow(); drawPile(); drawPillar(t); c.globalAlpha = 1; c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
+  drawFrontSnow(); drawPile(); if (detail()) { drawBar(t); drawPlants(t); } drawPillar(t); c.globalAlpha = 1; c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
   c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
   if (edit) {
     c.strokeStyle = bright ? '#00ffff' : 'rgba(0,255,255,.35)'; c.lineWidth = bright ? 3 : 1; c.beginPath();
