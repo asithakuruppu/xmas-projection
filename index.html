@@ -28,7 +28,7 @@
 
 /* ================= Config ================= */
 let W = 1600; const H = 900, S = 1.25;          // wall texture units / backing scale
-const BUILD = '1797340198';   // changes on every deploy; the page reloads itself when it sees a newer one
+const BUILD = '1797340556';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
 const BAKED = [null, null];                 // paste exported JSON per layout here to ship a fixed alignment
 const Q0 = [[.08,.06],[.92,.06],[.92,.94],[.08,.94]];   // wall corners TL,TR,BR,BL (screen, normalized)
@@ -552,14 +552,26 @@ function cablePos() {                            // the dangling cable/plug betw
   const [a, b] = sortedWins(), x = (a.x + a.w + b.x) / 2 + 8, top = (a.y + b.y) / 2, hh = (a.h + b.h) / 2;
   return { x, y0: top - 20, y1: top + hh * .38 };
 }
-function drawCable(t) {                          // turned into a string of fairy lights ending in a glowing bauble
+function drawCable(t) {                          // fairy lights along the cable; a glowing orb leaves from its tip, floats away off the top, and later is born at the tip again
   const k = cablePos();
   for (let y = k.y0, i = 0; y < k.y1; y += 30, i++) lightBulb(k.x, y, i * 1.3, t);
-  const col = PAL[Math.floor(t / 6) % 5]; glow(k.x, k.y1 + 4, 64 + 10 * Math.sin(t * 2.4), col, .55); glow(k.x, k.y1 + 4, 22, '#ffffff', .85);
+  const per = 50, u = t % per, dur = 26, p = u / dur, hue = t * 30;
+  glow(k.x, k.y1 + 4, 46 + 8 * Math.sin(t * 2.4), '#ffd23b', .45); glow(k.x, k.y1 + 4, 20, '#ffffff', .8);
+  if (u >= dur) return;
+  const pos = q => { const e = Math.pow(clamp(q, 0, 1), 1.25); return [k.x + Math.sin(e * 12 + 1) * 30 * Math.min(1, e * 5), k.y1 - (k.y1 + 90) * e]; };
+  const q0 = clamp((p - .05) / .95, 0, 1), born = clamp(p / .05, 0, 1);
+  for (let j = 18; j >= 0; j--) { const [x, y] = pos(q0 - j * .012); if (q0 - j * .012 < 0 && j) continue; glow(x, y, (34 - j * 1.4) * born, hueHex(hue - j * 8), (1 - j / 19) * .8); }
+  const [ox, oy] = pos(q0); glow(ox, oy, 26 * born, '#ffffff', .95);
+  for (let j = 0; j < 6; j++) { const a = t * 3 + j * 1.05, rr = 16 + 5 * Math.sin(t * 5 + j); glow(ox + Math.cos(a) * rr, oy + Math.sin(a) * rr, 7, hueHex(hue + j * 60), .8 * born); }
 }
-function plantList() {                           // two potted plants standing in front of the wall (measured from the photo)
-  const [a, b] = sortedWins(), top = Math.max(H - 70, Math.max(a.y + a.h, b.y + b.h) + 6);
-  return [[a, .895], [b, .715]].map(([w, f]) => ({ cx: w.x + w.w * f, rx: w.w * .25, top }));
+const PLANT_IMG = [
+  { src: 'data:image/png;base64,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', f: 0.635, pw: 0.486, a: 0.297 },
+  { src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHYAAAAnCAYAAADadbxDAAAHCklEQVR42u2ba6gVVRTHfzPnHL1lpaRWWlFGKCRFkSFWFAUp1oeeHyKCLKIoe2FkHyJLsyR6imj0kIQQK0EkyQwqsaTUsg9RPgoyzCh6aVft6jlnZvowa3MXu5lzZs6duTMXzobNnHvu7Dl79n+vtf7rsWHgrSbXJ4AAOCLXTcCzwLXAKGA0MAJw6LYh0WoC1nwBtC5X3X8HDgAPyJhjugDn29yMnhMAh6zvfKApn8cCI4HrgVOAPhnTBbekzQGqAtonCkxbYn3pAdALPAf0ZLy5ui1CldaAiiyy04F9XdRCDevuqc8bRSV3wS0A7FoLsCtyvUYIU11JZavuWwRrhEh9Vy1n3JYAS4GbgdOB4TH3VSzJqgkgSxNKq93rClxNwrotIxsZWCRou/QK8C+wDNgjQGhJ9QXY34ATOyRDDQH0dmCFPNvrwpIdo22lRn0B+jZggjX2JhnbTCmt+tkN+XyHtXHK5j24Q02jfCwL21QEp6G6BqIBLAfOE5W9sEM1bIPrye+fJAtYKfF6VYYKsBcAB2Vx/RZs1rO+ew+YmwGwZlP5wBbLTJSlnQ1MAo6Vv6tDAdge4B8lPUlVZwP4PuG4pOAGwP3AGJEMpwTBmwnCNQLgO+BOy9UrbTse2B3hZxbRj8r1qRIsnvntBdbcAuC+skuuK2r4HQVsGtLl58DSfZGQsqhiT83NcIElwIPyuaLWsloWsI26WSsLWkkJgpsDsC5wmpKOshGniqzVy8DFAnZVhVObZZms2WGrlO0sShX7KjJ1RsHhRjsdWbfmaUA0LuANwDpgZVnsrwnnzZKJNgq2s8bOfytzKyOwgfIidgFXKSIZAGflpNFSqz+Eyh/IkOUOpJvNdYuyXWUDNqr3CeDLiyZXbkTCvCy2P5BF9WPClRWr5xmZa9V81U2c/VbxfZtFSa2b4gUGe14+MFHA9QS8qkpGeFbPqw1vszauFXL0gWHA40WnJI0knADsV5S+aJ9WBy0WRMx7OvAh8KmAn7U9Ns86J0VKUtvfumzMwsA1wI6MCOZ7CV/CGwRwNwuYC4GtEfeNzDgU6Sj7viNlAKchG2GlSm8W6qNdBEwDLlPRqHpKNjtQNpz0fyZZ0QT+zgFYLWlnSuTJT1FMEEig5biyxb7HATvVDvRiFns78EVEbVOSF08ruQ3lP+rnHBBb6Ch7l7Wfvyyln98QoZilasMKq1I0xKQG/ApcAaxR9iuIIRcvAg/JQjsJyIwjL92nEvi7+H+lY9Tc7LSeL/OdaG2uLE2VA+zrgGTWgBkypjR1XXoi94pqbrRQmR8Arwk4cerT7PY3gEeFFG2U735SWZS00apAiN/XwDbg3AxJi/Fnn1SkKI158YDJZcvlOurFxilpaFqTN3//KKG1bRbxsYF9RoBMC94OwvLVdvfvpf/UgZNxlqeRMtDiEeauJ4sbVKqKzGFyvacFoTE7eTdhKvAbyx5qgP6SeLBO7vsJgN2nis3jyJRZ+FEZkRZHJG0sYa64kZIomnTf09ZaUibpNX7d9hhwmypWOsOqjhisJEIAvEl/QXrWbHRxAm/BUxvMFCfsBS4sa+mPYXajCMtYfAtc8zLr5b67RTKbGbDipFL9uUV6sk7ZjRd77qd4D0+dYXJjmHu7mHg176SIkYS5bbIe58t9zTb1VFkkCxaLlphEeLogj7IaR1WcxLl22gV8AZiqEitmnZZHbLy0YLl5ANzudJ2Jurwv92/JqOAtLnfbC5w8CLvb+Mg9wCsxGsRosD3AqTLukJXDDQhrqIdZKnmK2PCdMl733cBs4C65LxeAk6SzzAvPlnu/imHJWdjTXpGiWsRi6YNj1QHYNifCHG1ow/w3yO8dtOZrjrc8TH+6dEWKjX9EQpVTswY4aZ7SvOCrhHXImzJOLhhS9oNoj33Az+JyzZHdPy2Dkh59/1vAL4TViutabFbz3RRgnkWmTIH9InnmY2pMPSJr5UUwfsO23yYsz4kqnMg1AW125+uEJ9oPpSQd7Wzr84THSxa1IC2rCQvP5gCXdFC3bKR9FenOJfkS1OixTIdZr/kyh3kC6tEUmqpprcVq4NIW565yqSxoKt+1maGkfiZBkwphuaoni+OpOG3U2DXA5QmZs6MObtsbsp7gwNl8Gb/Jktr9hAfAkeBFJ2bKj4gR7BUV7wxWyYiXg239Q+LZfwKH27x8PSJi9K7scLfNUY4rRf32yTPWi0vVKgplSFSveAeP0H/qPyA8+I3y9b0Broe9Kda7g1zqkqXbMUZ2/Wh19CIuaqRzoqY89EZRk37MDndVQn+8bIKXgKtFtX+kyk6jftcTUncdYTHAZhV16pN7pndQzx33jlorzXQLiFyRYS2S7mkCDQH9x1ratcOq5qpXrl8CMyWB0SqbFQj4W0XSa9YcDmdcGGA8AO8/Pp/G/0/U+3YAAAAASUVORK5CYII=', f: 0.568, pw: 0.345, a: 0.335 }
+];
+const plantSp = PLANT_IMG.map(d => { const o = { ready: false, im: new Image(), key: '', flies: [], last: 0, ev: -1 }; o.im.onload = () => { o.ready = true; }; o.im.src = d.src; return o; });
+function plantList() {                           // silhouettes traced from the projector photo, placed relative to the windows
+  const ws = sortedWins();
+  return PLANT_IMG.map((d, i) => { const w = ws[i], pw = d.pw * w.w, ph = pw * d.a * (1.45 / 1.65); return { i, x: w.x + w.w * d.f, y: H - ph, w: pw, h: ph }; });
 }
 function barRect() {
   const sill = Math.max(...L.wins.map(w => w.y + w.h)), y0 = sill + 14, y1 = H - 10;
@@ -598,25 +610,48 @@ function drawBar(t) {                            // "North Pole Express": scroll
   for (let x = r.x + 10, i = 0; x < r.x + r.w; x += 30, i++) { lightBulb(x, r.y + 7, i, t); lightBulb(x + 15, r.y + r.h - 7, i + 5, t); }   // marching light rails
   c.restore();
 }
-function drawPlants(t) {                         // keep light off the leaves, then rest a little snow on them
+function plantPrep(p, o) {                       // leaf mask canvas + list of leaf points and top-edge points (rebuilt when the size changes)
+  const key = Math.round(p.w) + 'x' + Math.round(p.h); if (o.key === key) return; o.key = key;
+  const cw = Math.max(8, Math.round(p.w)), ch = Math.max(8, Math.round(p.h));
+  o.mk = document.createElement('canvas'); o.mk.width = cw; o.mk.height = ch; const g = o.mk.getContext('2d'); g.drawImage(o.im, 0, 0, cw, ch);
+  o.ly = document.createElement('canvas'); o.ly.width = Math.round(cw * S); o.ly.height = Math.round(ch * S);
+  const d = g.getImageData(0, 0, cw, ch).data, at = (x, y) => d[(y * cw + x) * 4 + 3] > 128; o.pts = []; o.edge = [];
+  for (let y = 1; y < ch; y++) for (let x = 0; x < cw; x++) if (at(x, y)) { if (!at(x, y - 1)) o.edge.push([x, y]); else if ((x + y * 3) % 5 === 0) o.pts.push([x, y]); }
+}
+function drawPlants(t) {                         // no light on the leaves; the animation starts inside them
   c.save(); c.globalAlpha = 1;
+  const frac = clamp(pileBase / (H / 2), 0, 1);
   plantList().forEach((p, pi) => {
-    const ry = H + 8 - p.top; c.globalCompositeOperation = 'source-over'; c.fillStyle = '#000'; c.beginPath(); c.ellipse(p.cx, H + 8, p.rx, ry, 0, Math.PI, 0); c.fill();
-    c.globalCompositeOperation = 'lighter';
-    const cap = 3 + 5 * clamp(pileBase / (H / 2), 0, 1);
-    c.strokeStyle = '#f2f7ff'; c.lineWidth = cap; c.lineCap = 'round'; c.beginPath(); c.ellipse(p.cx, H + 8, p.rx + 2, ry + 2, 0, Math.PI * 1.15, Math.PI * 1.85); c.stroke();
-    for (let i = 0; i < 9; i++) { const a = Math.PI * (1.12 + .76 * i / 8); glow(p.cx + Math.cos(a) * (p.rx + 4), H + 8 + Math.sin(a) * (ry + 4), 10, PAL[i % 5], .1 + .35 * Math.max(0, Math.sin(t * 2.6 - i * .9))); }
-    // once in a while (every ~25-35 s, staggered): a light runs along the leaf edge, then rings and sparkles spread out from it
-    const per = 26 + pi * 9, u = (t + pi * 13) % per, dur = 7;
-    if (u < dur) {
-      const k = u / dur, col = PAL[(Math.floor((t + pi * 13) / per) * 2 + pi) % 5];
-      if (k < .4) { const q = k / .4; for (let j = 0; j < 14; j++) { const a = Math.PI * (1.08 + .84 * (q - j * .018)); if (a < Math.PI * 1.08) continue; glow(p.cx + Math.cos(a) * (p.rx + 3), H + 8 + Math.sin(a) * (ry + 3), 26 - j, col, 1 - j / 15); } }
-      if (k > .25) { const g = (k - .25) / .75; for (let r2 = 0; r2 < 3; r2++) { const gg = clamp(g - r2 * .18, 0, 1); if (gg <= 0) continue; c.strokeStyle = col; c.globalAlpha = (1 - gg) * .85; c.lineWidth = 2 + 6 * (1 - gg); c.beginPath(); c.ellipse(p.cx, H + 8, p.rx + 4 + gg * 90, ry + 4 + gg * 90, 0, Math.PI * 1.05, Math.PI * 1.95); c.stroke(); } }
-      for (let j = 0; j < 22; j++) { const a = Math.PI * (1.08 + .84 * rnd(j + pi * 40)), g = clamp(k * 1.3 - rnd(j + 7) * .3, 0, 1); if (g <= 0 || g >= 1) continue; glow(p.cx + Math.cos(a) * (p.rx + 6) + Math.sin(t * 3 + j) * 6, H + 8 + Math.sin(a) * (ry + 6) - g * 120, 9 + 6 * (1 - g), j % 3 ? '#fff4c2' : col, (1 - g) * Math.max(.3, Math.sin(t * 8 + j))); }
+    const o = plantSp[pi]; if (!o.ready) return; plantPrep(p, o);
+    const dt = Math.min(.05, t - (o.last || t)); o.last = t;
+    c.globalCompositeOperation = 'source-over'; c.drawImage(o.mk, p.x, p.y, p.w, p.h);      // black = projector adds nothing here
+    const per = 24 + pi * 7, ph = t + pi * 11, u = ph % per, dur = 6, evn = Math.floor(ph / per), k = u / dur;
+    const g = o.ly.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, o.ly.width, o.ly.height);
+    g.setTransform(S, 0, 0, S, 0, 0);
+    if (u < dur) {                               // a wave of coloured light sweeps through the leaves, from the stem outward
+      const hue = (evn * 67 + pi * 40) % 360, cx = p.w * (.5 + (pi ? .35 : -.4) * 0) , sp = Math.sin(k * Math.PI);
+      const r = k * p.w * .8, gr = g.createRadialGradient(p.w * .45, p.h, 0, p.w * .45, p.h, r + 1);
+      gr.addColorStop(0, hueHex(hue)); gr.addColorStop(Math.max(.01, 1 - 70 / (r + 70)), hueHex(hue + 40)); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.globalAlpha = sp; g.fillStyle = gr; g.fillRect(0, 0, p.w, p.h); g.globalAlpha = 1;
+      if (k < .8 && Math.random() < dt * 14) {   // fireflies are born inside the leaves
+        const q = o.pts[Math.floor(Math.random() * o.pts.length)]; if (q) o.flies.push({ x: p.x + q[0], y: p.y + q[1], ph: Math.random() * 6, life: 1, col: j3(hue, Math.random()) });
+      }
     }
+    g.globalCompositeOperation = 'destination-in'; g.drawImage(o.mk, 0, 0, p.w, p.h); g.globalCompositeOperation = 'source-over';
+    c.globalCompositeOperation = 'lighter'; c.globalAlpha = bright ? 1 : .85; c.drawImage(o.ly, p.x, p.y, p.w, p.h); c.globalAlpha = 1;
+    for (let j = 0; j < 7; j++) {                // leaf glints: tiny lights twinkling on the leaves themselves
+      const q = o.pts[Math.floor(rnd(j * 13 + pi * 71) * o.pts.length)]; if (!q) continue;
+      glow(p.x + q[0], p.y + q[1], 9, PAL[(j + pi) % 5], .1 + .5 * Math.max(0, Math.sin(t * 1.9 + j * 2.1 + pi)));
+    }
+    o.flies = o.flies.filter(f => (f.life -= dt * .17) > 0);
+    for (const f of o.flies) { f.y -= (14 + 10 * Math.sin(f.ph)) * dt; f.x += Math.sin(t * 1.3 + f.ph) * 14 * dt; glow(f.x, f.y, 10 + 6 * f.life, f.col, Math.min(1, f.life * 1.6) * (.6 + .4 * Math.sin(t * 6 + f.ph))); }
+    c.fillStyle = '#f2f7ff'; c.globalCompositeOperation = 'lighter'; c.globalAlpha = .9; c.beginPath();   // snow resting on the leaf tops, a little more as the pile grows
+    o.edge.forEach(([x, y], e) => { if (rnd(e + pi * 99) < .12 + .35 * frac) { c.moveTo(p.x + x + 2.6, p.y + y - 1); c.arc(p.x + x, p.y + y - 1, 2.6, 0, TAU); } });
+    c.fill();
   });
   c.restore();
 }
+const j3 = (h, r) => hueHex(h + r * 60);
 
 /* ================= Overlay effects (always on) ================= */
 function drawFx(t, dt) {
