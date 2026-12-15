@@ -6,86 +6,59 @@
 <title>Christmas Projection</title>
 <style>
   html,body{margin:0;height:100%;background:#000;overflow:hidden}
-  canvas{display:block;width:100vw;height:100vh}
+  #wall{position:fixed;left:0;top:0;transform-origin:0 0;pointer-events:none;background:#000}
+  #ov{position:fixed;inset:0;width:100vw;height:100vh;z-index:2;touch-action:none}
   #start{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;
     color:#fff;font:600 28px system-ui,sans-serif;background:rgba(0,0,0,.88);cursor:pointer;text-align:center;z-index:5}
-  #start small{font:400 16px system-ui,sans-serif;opacity:.7;max-width:560px;line-height:1.5}
+  #start small{font:400 16px system-ui,sans-serif;opacity:.7;max-width:640px;line-height:1.5}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="wall"></canvas>
+<canvas id="ov"></canvas>
 <div id="start">
   Click to start (fullscreen)
-  <small>E edit/calibrate · F fullscreen · 1-4 lock scene, 0 auto · W wall zone · X export · I import · R reset</small>
+  <small>E calibrate · F fullscreen · 1-4 lock scene, 0 auto · X export · I import · R reset<br>Move the mouse / click to play with the snow, lights and baubles</small>
 </div>
 
 <script>
 (() => {
 'use strict';
 
-/* ---------- Config ---------- */
-const SCENE_SECONDS = 15, FADE_SECONDS = 2.5, SCENES = 4;
-const STORE_KEY = 'xmas-zones-v1';
+/* ================= Config ================= */
+const W = 1600, H = 900, S = 1.25;          // wall texture units / backing scale
+const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
+const STORE_KEY = 'xmas-wall-v2';
+const BAKED_LAYOUT = null;                  // paste exported JSON here to ship a fixed alignment
 
-// Zone corner pins in normalized canvas coords: TL, TR, BR, BL of the window opening.
-// BAKED_LAYOUT: paste exported JSON from calibration here to ship a fixed alignment.
-const BAKED_LAYOUT = null;
-
-const DEFAULT_ZONES = [
-  { name: 'Left arch',  type: 'arch', W: 400, H: 800, M: 80, on: true,
-    q: [[.26,.14],[.44,.14],[.44,.88],[.26,.88]] },
-  { name: 'Right arch', type: 'arch', W: 400, H: 800, M: 80, on: true,
-    q: [[.56,.14],[.74,.14],[.74,.88],[.56,.88]] },
-  { name: 'Wall band',  type: 'wall', W: 900, H: 260, M: 0, on: false,
-    q: [[.26,.02],[.74,.02],[.74,.11],[.26,.11]] },
-];
-
-/* ---------- State ---------- */
-const params = new URLSearchParams(location.search);
-let zones = JSON.parse(JSON.stringify(DEFAULT_ZONES));
+const DEF = {
+  q: [[.08,.06],[.92,.06],[.92,.94],[.08,.94]],   // wall corners TL,TR,BR,BL (screen, normalized)
+  wins: [{ x: 360, y: 200, w: 340, h: 620 }, { x: 910, y: 200, w: 340, h: 620 }] // windows in wall units
+};
+const clone = o => JSON.parse(JSON.stringify(o));
+let L = clone(DEF);
 try {
-  const saved = BAKED_LAYOUT || JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-  if (saved && saved.length === zones.length) zones.forEach((z, i) => { z.q = saved[i].q; z.on = saved[i].on; });
+  const s = BAKED_LAYOUT || JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+  if (s && s.q && s.wins && s.wins.length === 2) L = s;
 } catch (e) {}
-zones.forEach((z, i) => {
-  z.idx = i;
-  z.tex = document.createElement('canvas');
-  z.tex.width = z.W + 2 * z.M; z.tex.height = z.H + 2 * z.M;
-  z.tc = z.tex.getContext('2d');
-});
+const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(L)); } catch (e) {} };
 
+const params = new URLSearchParams(location.search);
 let edit = params.get('edit') === '1';
 let lockScene = params.has('scene') ? parseInt(params.get('scene'), 10) - 1 : -1;
-let drag = null, lastMove = performance.now();
-
-const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d');
-let CW = 0, CH = 0;
-function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
-  CW = canvas.width; CH = canvas.height;
-}
-addEventListener('resize', resize); resize();
-
-/* ---------- Helpers ---------- */
 const TAU = Math.PI * 2;
 const rnd = i => { const x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-function archPath(c, x, y, w, h) {
-  const r = w / 2;
-  c.beginPath(); c.moveTo(x, y + h); c.lineTo(x, y + r);
-  c.arc(x + r, y + r, r, Math.PI, 0); c.lineTo(x + w, y + h); c.closePath();
-}
-// Point along the open arch outline (s in 0..1), pushed outward by `off`.
-function archPoint(s, x, y, w, h, off) {
-  const r = w / 2, L = h - r, total = 2 * L + Math.PI * r, d = s * total;
-  if (d < L) return [x - off, y + h - d];
-  if (d < L + Math.PI * r) { const th = Math.PI + (d - L) / r; return [x + r + (r + off) * Math.cos(th), y + r + (r + off) * Math.sin(th)]; }
-  return [x + w + off, y + r + (d - L - Math.PI * r)];
-}
+/* ================= Canvases ================= */
+const wall = document.getElementById('wall'), c = wall.getContext('2d');
+wall.width = W * S; wall.height = H * S; wall.style.width = W + 'px'; wall.style.height = H + 'px';
+const ov = document.getElementById('ov'), o = ov.getContext('2d');
+let VW = 0, VH = 0, DPR = 1;
+function resize() { DPR = Math.min(devicePixelRatio || 1, 2); VW = innerWidth; VH = innerHeight; ov.width = VW * DPR; ov.height = VH * DPR; }
+addEventListener('resize', resize); resize();
 
-// 3x3 homography mapping 4 src points to 4 dst points.
+/* ================= Homography ================= */
 function homography(s, d) {
   const A = [], b = [];
   for (let i = 0; i < 4; i++) {
@@ -96,240 +69,318 @@ function homography(s, d) {
   for (let i = 0; i < 8; i++) {
     let p = i; for (let r = i + 1; r < 8; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
     [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
-    for (let r = i + 1; r < 8; r++) {
-      const f = A[r][i] / A[i][i];
-      for (let k = i; k < 8; k++) A[r][k] -= f * A[i][k];
-      b[r] -= f * b[i];
-    }
+    for (let r = i + 1; r < 8; r++) { const f = A[r][i] / A[i][i]; for (let k = i; k < 8; k++) A[r][k] -= f * A[i][k]; b[r] -= f * b[i]; }
   }
   const h = new Array(8);
-  for (let i = 7; i >= 0; i--) {
-    let sum = b[i]; for (let k = i + 1; k < 8; k++) sum -= A[i][k] * h[k];
-    h[i] = sum / A[i][i];
-  }
-  return [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1];
+  for (let i = 7; i >= 0; i--) { let s2 = b[i]; for (let k = i + 1; k < 8; k++) s2 -= A[i][k] * h[k]; h[i] = s2 / A[i][i]; }
+  return [...h, 1];
 }
 const applyH = (h, x, y) => { const w = h[6] * x + h[7] * y + 1; return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]; };
-
-function drawTri(c, img, s0, s1, s2, d0, d1, d2) {
-  // expand dest triangle slightly to hide seams
-  const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3, e = 0.7;
-  const ex = p => { const dx = p[0] - cx, dy = p[1] - cy, l = Math.hypot(dx, dy) || 1; return [p[0] + dx / l * e, p[1] + dy / l * e]; };
-  const e0 = ex(d0), e1 = ex(d1), e2 = ex(d2);
-  const det = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1]);
-  if (!det) return;
-  const a = ((d1[0] - d0[0]) * (s2[1] - s0[1]) - (d2[0] - d0[0]) * (s1[1] - s0[1])) / det;
-  const cc = ((d2[0] - d0[0]) * (s1[0] - s0[0]) - (d1[0] - d0[0]) * (s2[0] - s0[0])) / det;
-  const b = ((d1[1] - d0[1]) * (s2[1] - s0[1]) - (d2[1] - d0[1]) * (s1[1] - s0[1])) / det;
-  const dd = ((d2[1] - d0[1]) * (s1[0] - s0[0]) - (d1[1] - d0[1]) * (s2[0] - s0[0])) / det;
-  const e_ = d0[0] - a * s0[0] - cc * s0[1], f_ = d0[1] - b * s0[0] - dd * s0[1];
-  c.save();
-  c.beginPath(); c.moveTo(e0[0], e0[1]); c.lineTo(e1[0], e1[1]); c.lineTo(e2[0], e2[1]); c.closePath(); c.clip();
-  c.setTransform(a, b, cc, dd, e_, f_); c.drawImage(img, 0, 0);
-  c.restore();
+let Hm, Hi, QP;
+function geom() {
+  QP = L.q.map(p => [p[0] * VW, p[1] * VH]);
+  Hm = homography([[0, 0], [W, 0], [W, H], [0, H]], QP);
+  Hi = homography(QP, [[0, 0], [W, 0], [W, H], [0, H]]);
+  wall.style.transform = `matrix3d(${Hm[0]},${Hm[3]},0,${Hm[6]},${Hm[1]},${Hm[4]},0,${Hm[7]},0,0,1,0,${Hm[2]},${Hm[5]},0,1)`;
 }
 
-function drawWarped(z) {
-  const q = z.q.map(p => [p[0] * CW, p[1] * CH]);
-  const src = [[z.M, z.M], [z.M + z.W, z.M], [z.M + z.W, z.M + z.H], [z.M, z.M + z.H]];
-  const h = homography(src, q);
-  const TW = z.tex.width, TH = z.tex.height, N = 10;
-  const pt = (i, j) => { const u = TW * i / N, v = TH * j / N; return { s: [u, v], d: applyH(h, u, v) }; };
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
-    drawTri(ctx, z.tex, a.s, b.s, c.s, a.d, b.d, c.d);
-    drawTri(ctx, z.tex, a.s, c.s, d.s, a.d, c.d, d.d);
-  }
-  ctx.restore();
+/* ================= Window geometry (obstacles) ================= */
+function archPath(x, y, w, h) {
+  const r = w / 2; c.beginPath(); c.moveTo(x, y + h); c.lineTo(x, y + r); c.arc(x + r, y + r, r, Math.PI, 0); c.lineTo(x + w, y + h); c.closePath();
+}
+function archPoint(s, w, off) {
+  const r = w.w / 2, Ls = w.h - r, total = 2 * Ls + Math.PI * r, d = s * total;
+  if (d < Ls) return [w.x - off, w.y + w.h - d];
+  if (d < Ls + Math.PI * r) { const th = Math.PI + (d - Ls) / r; return [w.x + r + (r + off) * Math.cos(th), w.y + r + (r + off) * Math.sin(th)]; }
+  return [w.x + w.w + off, w.y + r + (d - Ls - Math.PI * r)];
+}
+function sdfWin(w, x, y) {
+  const r = w.w / 2, cx = w.x + r, cy = w.y + r;
+  if (y < cy) return Math.hypot(x - cx, y - cy) - r;
+  const dx = Math.abs(x - cx) - r, dy = y - (w.y + w.h);
+  if (dx > 0 && dy > 0) return Math.hypot(dx, dy);
+  return Math.max(dx, dy);
+}
+const sdfAll = (x, y) => Math.min(sdfWin(L.wins[0], x, y), sdfWin(L.wins[1], x, y));
+
+/* ================= Glow sprites ================= */
+const sprites = {};
+function sprite(col) {
+  if (sprites[col]) return sprites[col];
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, '#fff'); gr.addColorStop(.12, col); gr.addColorStop(.4, col + '66'); gr.addColorStop(1, col + '00');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return sprites[col] = cv;
+}
+let A = 1;                                   // current scene alpha
+const ga = v => { c.globalAlpha = A * v; };
+function glow(x, y, size, col, a) { ga(a); c.drawImage(sprite(col), x - size, y - size, size * 2, size * 2); }
+const PAL = ['#ff3b3b', '#3bff6a', '#ffd23b', '#4aa8ff', '#ff7ad9'];
+function glowStroke(fn, col, wdt, a = 1) {
+  c.lineJoin = 'round';
+  for (const [k, al] of [[5, .08], [3, .14], [1.8, .3], [1, 1]]) { ga(a * al); c.strokeStyle = col; c.lineWidth = wdt * k; fn(); c.stroke(); }
 }
 
-/* ---------- Scenes (drawn in zone-local texture space) ---------- */
-function snow(c, z, t, count, size) {
-  const TW = z.tex.width, TH = z.tex.height;
-  c.fillStyle = 'rgba(255,255,255,.9)';
-  for (let i = 0; i < count; i++) {
-    const sp = 30 + rnd(i + 99) * 55;
-    const y = (t * sp + rnd(i + 7) * TH) % TH;
-    const x = rnd(i) * TW + Math.sin(t * .8 + i) * 16;
-    c.beginPath(); c.arc(x, y, (1.5 + rnd(i + 3) * 3) * size, 0, TAU); c.fill();
-  }
+/* ================= Pointer / wisp ================= */
+const ptr = { x: W / 2, y: H / 2, vx: 0, vy: 0, auto: true, last: 0, moved: 0 };
+const toWall = (cx, cy) => applyH(Hi, cx, cy);
+let sparks = [], pulses = [];
+function burst(x, y, n) {
+  for (let i = 0; i < n; i++) { const a = Math.random() * TAU, s = 60 + Math.random() * 260; sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: 1, col: PAL[i % PAL.length], sz: 10 + Math.random() * 14 }); }
+  pulses.push({ x, y, t: 0 });
 }
-function glowOutline(c, z, color, width, blur) {
-  c.save(); c.strokeStyle = color; c.lineWidth = width; c.shadowColor = color; c.shadowBlur = blur;
-  archPath(c, z.M, z.M, z.W, z.H); c.stroke(); c.restore();
-}
-function bulb(c, x, y, col, b) {
-  c.save(); c.globalAlpha *= b; c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 22;
-  c.beginPath(); c.arc(x, y, 7 + 4 * b, 0, TAU); c.fill(); c.restore();
-}
+let imp = null;
 
-function sceneGlow(c, z, t) {
-  if (z.type === 'wall') { snow(c, z, t, 90, 1.4); return; }
-  const { M, W, H } = z, fl = 0.85 + 0.15 * Math.sin(t * 7 + z.idx * 2) * Math.sin(t * 3.1 + z.idx);
-  const cx = M + W / 2, cy = M + H * 0.62;
-  const g = c.createRadialGradient(cx, cy, 10, cx, cy, H * 0.7);
-  g.addColorStop(0, `rgba(255,190,90,${.95 * fl})`); g.addColorStop(.6, `rgba(255,120,30,${.55 * fl})`); g.addColorStop(1, 'rgba(120,30,0,.4)');
-  archPath(c, M, M, W, H); c.fillStyle = g; c.fill();
-  c.save(); archPath(c, M, M, W, H); c.clip(); snow(c, z, t, 70, 1); c.restore();
-  glowOutline(c, z, '#ffd9a0', 7, 30);
-}
-
-function sceneLights(c, z, t) {
-  const { M, W, H } = z;
-  if (z.type === 'wall') {
-    for (let i = 0; i < 40; i++) {
-      const s = i / 39, x = s * W, y = 40 + 70 * Math.sin(Math.PI * s * 3) * .5 + 30;
-      bulb(c, x, y, ['#ff3b3b', '#3bff6a', '#ffd23b', '#4aa8ff'][i % 4], .35 + .65 * Math.max(0, Math.sin(t * 3 - i * .5)));
+/* ================= Snow ================= */
+const flakes = Array.from({ length: 320 }, (_, i) => ({ x: rnd(i) * W, y: rnd(i + 5) * H, r: 1.8 + rnd(i + 9) * 3.2, vy: 40 + rnd(i + 20) * 55, vx: 0, ph: rnd(i + 40) * 10 }));
+const BIN = 8, NB = Math.ceil(W / BIN) + 1, heap = new Float32Array(NB);
+const heapAt = x => heap[clamp(Math.floor(x / BIN), 0, NB - 1)];
+function updateSnow(t, dt) {
+  const wins = L.wins;
+  for (const f of flakes) {
+    f.vx += (Math.sin(t * .3 + f.ph) * 14 - f.vx) * Math.min(1, dt * 1.5);
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    const dx = f.x - ptr.x, dy = f.y - ptr.y, d = Math.hypot(dx, dy);
+    if (d < 170 && d > .1) { const p = (1 - d / 170) * 520 * dt; f.x += dx / d * p; f.y += dy / d * p; }
+    for (const w of wins) {
+      const dd = sdfWin(w, f.x, f.y) - (f.r + 3);
+      if (dd < 0) {
+        const nx = sdfWin(w, f.x + 1, f.y) - sdfWin(w, f.x - 1, f.y), ny = sdfWin(w, f.x, f.y + 1) - sdfWin(w, f.x, f.y - 1), nl = Math.hypot(nx, ny) || 1;
+        const ux = nx / nl, uy = ny / nl;
+        f.x -= ux * dd; f.y -= uy * dd;
+        const tx = -ux * uy, ty = 1 - uy * uy, tl = Math.hypot(tx, ty) || 1;
+        f.vx = (tx / tl) * f.vy * 1.4 * (Math.abs(tx) < .02 ? (rnd(f.ph) < .5 ? 1 : -1) : 1);
+      }
     }
-    return;
+    if (f.x < -30) f.x = W + 30; if (f.x > W + 30) f.x = -30;
+    if (f.y > H - heapAt(f.x)) {
+      const i = clamp(Math.floor(f.x / BIN), 0, NB - 1); heap[i] = Math.min(heap[i] + 1.4, 60);
+      for (let k = -1; k <= 1; k += 2) { const j = i + k; if (j >= 0 && j < NB && heap[i] - heap[j] > 3) { heap[i] -= .6; heap[j] += .6; } }
+      f.y = -10; f.x = Math.random() * W;
+    }
   }
-  const g = c.createLinearGradient(0, M, 0, M + H);
-  g.addColorStop(0, 'rgba(110,10,25,.45)'); g.addColorStop(1, 'rgba(20,60,30,.4)');
-  archPath(c, M, M, W, H); c.fillStyle = g; c.fill();
-  glowOutline(c, z, '#ff6a3d', 4, 14);
-  const n = 54;
-  for (let i = 0; i < n; i++) {
-    const [x, y] = archPoint(i / n, M, M, W, H, M * 0.5);
-    bulb(c, x, y, ['#ff3b3b', '#3bff6a', '#ffd23b', '#4aa8ff'][i % 4], .3 + .7 * Math.max(0, Math.sin(t * 3.2 - i * .45)));
-  }
+  for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .004);
+}
+function drawSnow(a) {
+  ga(.9 * a); c.fillStyle = '#fff';
+  for (const f of flakes) { c.beginPath(); c.arc(f.x, f.y, f.r, 0, TAU); c.fill(); }
+  ga(.95 * a); c.beginPath(); c.moveTo(0, H);
+  for (let i = 0; i < NB; i++) c.lineTo(i * BIN, H - heap[i]);
+  c.lineTo(W, H); c.closePath(); c.fillStyle = '#eef4ff'; c.fill();
 }
 
-function sceneGlass(c, z, t) {
-  if (z.type === 'wall') { snow(c, z, t, 60, 1.2); return; }
-  const { M, W, H } = z, r = W / 2, cx = M + r, cy = M + r, pal = [355, 130, 45, 355, 130, 45];
-  const step = Math.floor(t * .5), gap = 5;
-  const col = (n, ph) => `hsl(${pal[(n + step) % pal.length]},90%,${42 + 14 * Math.sin(t * 2 + ph)}%)`;
-  const wedges = 6;
-  for (let k = 0; k < wedges; k++) {
-    const a0 = Math.PI + k * Math.PI / wedges + .02, a1 = Math.PI + (k + 1) * Math.PI / wedges - .02;
-    c.beginPath(); c.moveTo(cx, cy + gap); c.arc(cx, cy, r - gap, a0, a1); c.closePath(); c.fillStyle = col(k, k); c.fill();
-  }
-  const rows = 4, rh = (H - r) / rows;
-  for (let j = 0; j < rows; j++) for (let i = 0; i < 2; i++) {
-    c.fillStyle = col(j * 2 + i + 3, j + i * 2);
-    c.fillRect(M + i * r + gap / 2, M + r + j * rh + gap, r - gap, rh - gap);
-  }
-  glowOutline(c, z, '#fff2cf', 5, 24);
+/* ================= Window interiors ================= */
+function eachWin(fn) { L.wins.forEach((w, i) => { c.save(); c.translate(w.x, w.y); archPath(0, 0, w.w, w.h); c.clip(); fn(w, i); c.restore(); }); }
+function outlines(col, wdt, a) { L.wins.forEach(w => glowStroke(() => archPath(w.x, w.y, w.w, w.h), col, wdt, a)); }
+
+function winCandle(t) {
+  eachWin((w, i) => {
+    const fl = .85 + .15 * Math.sin(t * 7 + i * 2) * Math.sin(t * 3.1 + i), cx = w.w / 2, cy = w.h * .65;
+    const g = c.createRadialGradient(cx, cy, 10, cx, cy, w.h * .7);
+    g.addColorStop(0, `rgba(255,190,90,${.9 * fl})`); g.addColorStop(.6, `rgba(255,120,30,${.5 * fl})`); g.addColorStop(1, 'rgba(120,30,0,.35)');
+    ga(1); c.fillStyle = g; c.fillRect(0, 0, w.w, w.h);
+  });
+}
+function winGlass(t) {
+  const pal = [355, 130, 45, 355, 130, 45], step = Math.floor(t * .5), gap = 5;
+  eachWin((w) => {
+    const r = w.w / 2, col = (n, ph) => `hsl(${pal[(n + step) % pal.length]},90%,${42 + 14 * Math.sin(t * 2 + ph)}%)`;
+    ga(.9);
+    for (let k = 0; k < 6; k++) { const a0 = Math.PI + k * Math.PI / 6 + .02, a1 = Math.PI + (k + 1) * Math.PI / 6 - .02; c.beginPath(); c.moveTo(r, r + gap); c.arc(r, r, r - gap, a0, a1); c.closePath(); c.fillStyle = col(k, k); c.fill(); }
+    const rows = 4, rh = (w.h - r) / rows;
+    for (let j = 0; j < rows; j++) for (let i = 0; i < 2; i++) { c.fillStyle = col(j * 2 + i + 3, j + i * 2); c.fillRect(i * r + gap / 2, r + j * rh + gap, r - gap, rh - gap); }
+  });
+}
+function star(x, y, R, rot) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = rot + i * Math.PI / 5 - Math.PI / 2, rr = i % 2 ? R * .45 : R; c.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)); } c.closePath(); }
+function winTree(t) {
+  eachWin((w) => {
+    const cx = w.w / 2, g = c.createLinearGradient(0, 0, 0, w.h); g.addColorStop(0, 'rgba(10,20,70,.8)'); g.addColorStop(1, 'rgba(5,40,30,.6)');
+    ga(1); c.fillStyle = g; c.fillRect(0, 0, w.w, w.h);
+    const top = w.w * .62, bottom = w.h - 70, layers = 4;
+    c.fillStyle = '#0c8a3a';
+    for (let l = 0; l < layers; l++) { const y0 = top + (bottom - top) * l / layers * .85, y1 = y0 + (bottom - top) / layers * 1.3, hw = w.w * .15 + l * w.w * .1; c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx + hw, y1); c.lineTo(cx - hw, y1); c.closePath(); c.fill(); }
+    c.fillStyle = '#6a3b1a'; c.fillRect(cx - 16, bottom, 32, 60);
+    for (let i = 0; i < 26; i++) {
+      const yy = top + 30 + rnd(i + 11) * (bottom - top - 40), span = 30 + (yy - top) * .45, xx = cx + (rnd(i + 31) * 2 - 1) * span;
+      glow(xx, yy, 16, PAL[i % 4], .3 + .7 * Math.max(0, Math.sin(t * 3 + i * 1.7)));
+    }
+    const sy = w.w * .4; glow(cx, sy, 90, '#ffd23b', .8); ga(1); c.fillStyle = '#ffe27a'; star(cx, sy, 46, Math.sin(t) * .1); c.fill();
+  });
 }
 
-function star(c, x, y, R, rot) {
-  c.beginPath();
-  for (let i = 0; i < 10; i++) { const a = rot + i * Math.PI / 5 - Math.PI / 2, rr = i % 2 ? R * .45 : R; c.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a)); }
-  c.closePath();
+/* ================= Scenes (all drawn in wall units, window-aware) ================= */
+function scSnow(t, dt) {
+  // soft moonlight wash on wall with window-edge rim light
+  const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(30,50,120,.55)'); g.addColorStop(1, 'rgba(10,20,60,.25)');
+  ga(1); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  winCandle(t); drawSnow(1); outlines('#ffd9a0', 4, .9);
 }
-function sceneTree(c, z, t) {
-  if (z.type === 'wall') {
-    c.save(); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'italic bold 130px Georgia, serif';
-    c.fillStyle = '#ffd98a'; c.shadowColor = '#ff9a2e'; c.shadowBlur = 30 + 12 * Math.sin(t * 3);
-    c.fillText('Merry Christmas', z.W / 2, z.H / 2); c.restore();
-    for (let i = 0; i < 40; i++) { const a = (Math.sin(t * 2 + i * 5.1) + 1) / 2; c.fillStyle = `rgba(255,230,160,${a})`; c.beginPath(); c.arc(rnd(i) * z.W, rnd(i + 50) * z.H, 2 + 2 * a, 0, TAU); c.fill(); }
-    return;
+
+function swag(x0, y0, x1, y1, sag, n, t, ph) {
+  ga(.5); c.strokeStyle = '#2f9f55'; c.lineWidth = 3; c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo((x0 + x1) / 2, (y0 + y1) / 2 + sag * 2, x1, y1); c.stroke();
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, x = x0 + (x1 - x0) * u, y = y0 + (y1 - y0) * u + sag * 4 * u * (1 - u) * 1;
+    lightBulb(x, y, i + ph, t);
   }
-  const { M, W, H } = z, cx = M + W / 2;
-  const g = c.createLinearGradient(0, M, 0, M + H); g.addColorStop(0, 'rgba(10,20,70,.7)'); g.addColorStop(1, 'rgba(5,40,30,.5)');
-  archPath(c, M, M, W, H); c.fillStyle = g; c.fill();
-  c.save(); archPath(c, M, M, W, H); c.clip();
-  // tree
-  const top = M + W * .62, bottom = M + H - 70, layers = 4;
-  for (let l = 0; l < layers; l++) {
-    const y0 = top + (bottom - top) * l / layers * .85, y1 = y0 + (bottom - top) / layers * 1.3, hw = 60 + l * 42;
-    c.beginPath(); c.moveTo(cx, y0); c.lineTo(cx + hw, y1); c.lineTo(cx - hw, y1); c.closePath(); c.fillStyle = '#0c8a3a'; c.fill();
-  }
-  c.fillStyle = '#6a3b1a'; c.fillRect(cx - 18, bottom, 36, 60);
-  for (let i = 0; i < 26; i++) {
-    const yy = top + 30 + rnd(i + 11) * (bottom - top - 40), span = 30 + (yy - top) * .5;
-    const xx = cx + (rnd(i + 31) * 2 - 1) * span;
-    const a = .3 + .7 * Math.max(0, Math.sin(t * 3 + i * 1.7));
-    c.save(); c.globalAlpha = a; c.fillStyle = ['#ff3b3b', '#ffd23b', '#4aa8ff', '#ff7ad9'][i % 4]; c.shadowColor = c.fillStyle; c.shadowBlur = 16;
-    c.beginPath(); c.arc(xx, yy, 7, 0, TAU); c.fill(); c.restore();
-  }
-  // star + rays
-  const sy = M + W * .4;
-  c.save(); c.translate(cx, sy); c.rotate(t * .3);
-  for (let i = 0; i < 8; i++) { c.rotate(Math.PI / 4); const gr = c.createLinearGradient(0, 0, 0, -120); gr.addColorStop(0, 'rgba(255,230,140,.5)'); gr.addColorStop(1, 'rgba(255,230,140,0)'); c.fillStyle = gr; c.beginPath(); c.moveTo(-6, 0); c.lineTo(6, 0); c.lineTo(0, -120); c.fill(); }
+}
+function lightBulb(x, y, i, t) {
+  let b = .35 + .65 * Math.max(0, Math.sin(t * 3 - i * .5));
+  const d = Math.hypot(x - ptr.x, y - ptr.y); b = Math.min(1.4, b + Math.max(0, 1 - d / 220) * .9);
+  glow(x, y, 20 + 9 * b, PAL[Math.floor(i) % PAL.length], b);
+}
+function scLights(t) {
+  const [a, b] = L.wins;
+  ga(1); c.fillStyle = 'rgba(40,0,10,.35)'; c.fillRect(0, 0, W, H);
+  winGlass(t * .6); // subtle colour inside glass
+  swag(0, 40, a.x + a.w / 2, a.y - 36, 90, 18, t, 0);
+  swag(a.x + a.w / 2, a.y - 36, b.x + b.w / 2, b.y - 36, 110, 16, t, 7);
+  swag(b.x + b.w / 2, b.y - 36, W, 40, 90, 18, t, 3);
+  for (const w of L.wins) { const n = 60; for (let i = 0; i < n; i++) { const [x, y] = archPoint(i / n, w, 18); lightBulb(x, y, i * 1.5, t * 1.2); } }
+  outlines('#ff6a3d', 3, .8);
+  // light droplets hanging from the garland between windows
+  const mx = (a.x + a.w + b.x) / 2;
+  for (let k = 0; k < 5; k++) lightBulb(mx + (k - 2) * 16, a.y + 20 + k * 38 + Math.sin(t * 2 + k) * 4, k * 2, t);
+}
+
+function scRipples(t) {
+  ga(1); c.fillStyle = 'rgba(8,10,40,.45)'; c.fillRect(0, 0, W, H);
+  for (let i = 0; i < 70; i++) { const x = rnd(i) * W, y = rnd(i + 70) * H; if (sdfAll(x, y) < 25) continue; glow(x, y, 8 + 10 * rnd(i + 3), '#ffe9a8', .25 + .75 * Math.max(0, Math.sin(t * 1.6 + i * 3.3))); }
+  c.save();
+  // clip OUT the windows so waves only travel over the plaster
+  c.beginPath(); c.rect(0, 0, W, H);
+  for (const w of L.wins) { const r = w.w / 2; c.moveTo(w.x, w.y + w.h); c.lineTo(w.x + w.w, w.y + w.h); c.lineTo(w.x + w.w, w.y + r); c.arc(w.x + r, w.y + r, r, 0, Math.PI, true); c.lineTo(w.x, w.y + w.h); }
+  c.clip('evenodd');
+  L.wins.forEach((w, wi) => {
+    for (let k = 0; k < 6; k++) {
+      const ph = ((t * .28 + k / 6 + wi * .5) % 1), d = ph * 260;
+      ga(Math.pow(1 - ph, 1.6)); c.strokeStyle = `hsl(${(t * 25 + k * 55 + wi * 90) % 360},95%,62%)`; c.lineWidth = 7;
+      archPath(w.x - d, w.y - d, w.w + 2 * d, w.h + d); c.stroke();
+    }
+  });
   c.restore();
-  c.save(); c.fillStyle = '#ffe27a'; c.shadowColor = '#ffb400'; c.shadowBlur = 35; star(c, cx, sy, 54, Math.sin(t) * .1); c.fill(); c.restore();
-  snow(c, z, t, 50, .9);
-  c.restore();
-  glowOutline(c, z, '#a8c8ff', 5, 22);
+  winGlass(t); outlines('#fff2cf', 4, .9);
 }
-const SCENE_FNS = [sceneGlow, sceneLights, sceneGlass, sceneTree];
 
-function renderZone(z, t, idx, f, nextIdx) {
-  const c = z.tc; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, z.tex.width, z.tex.height);
-  c.globalCompositeOperation = 'lighter';
-  c.globalAlpha = 1 - f; if (c.globalAlpha > 0) { c.save(); SCENE_FNS[idx](c, z, t); c.restore(); }
-  c.globalAlpha = f; if (f > 0) { c.save(); SCENE_FNS[nextIdx](c, z, t); c.restore(); }
-  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
-  if (edit) {
-    c.save(); c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 2; archOrRect(c, z); c.stroke();
-    c.strokeStyle = 'rgba(0,255,255,.45)'; c.lineWidth = 1; c.beginPath();
-    for (let i = 0; i <= 8; i++) { const x = z.M + z.W * i / 8, y = z.M + z.H * i / 8; c.moveTo(x, z.M); c.lineTo(x, z.M + z.H); c.moveTo(z.M, y); c.lineTo(z.M + z.W, y); }
-    c.stroke(); c.restore();
-  }
+const orn = Array.from({ length: 10 }, (_, i) => ({ th: 0, om: 0, i }));
+const ORN_X = [70, 160, 250, 0, 0, 1350, 1440, 1530]; // 3 left, gap(2 slots computed), 3 right
+function scOrn(t, dt) {
+  const [a, b] = L.wins, gx = (a.x + a.w + b.x) / 2;
+  const xs = [a.x * .22, a.x * .55, a.x * .88, gx - 28, gx + 28, b.x + b.w + (W - b.x - b.w) * .15, b.x + b.w + (W - b.x - b.w) * .5, b.x + b.w + (W - b.x - b.w) * .85];
+  ga(1); c.fillStyle = 'rgba(10,30,15,.45)'; c.fillRect(0, 0, W, H);
+  xs.forEach((x, i) => {
+    const o2 = orn[i]; let Ln = 110 + rnd(i + 4) * 260;
+    for (let y = 40; y < Ln; y += 10) if (sdfAll(x, y + 26) < 34) { Ln = Math.max(60, y - 10); break; }
+    const wind = Math.sin(t * .7 + i) * .3;
+    o2.om += (-(9.8 * 90 / Ln) * Math.sin(o2.th) + wind * .5) * dt * 1.0; o2.om *= (1 - dt * .35); o2.th += o2.om * dt;
+    const bx = x + Math.sin(o2.th) * Ln, by = Math.cos(o2.th) * Ln;
+    const dx = bx - ptr.x, dy = by - ptr.y, d = Math.hypot(dx, dy);
+    if (d < 110) o2.om += clamp(ptr.vx * .002, -.6, .6) * (1 - d / 110) * 60 * dt;
+    if (imp) { const di = Math.hypot(bx - imp.x, by - imp.y); if (di < 240) o2.om += (bx - imp.x) / 240 * 3 * (1 - di / 240); }
+    ga(.7); c.strokeStyle = '#f2e6b8'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, 0); c.lineTo(bx, by); c.stroke();
+    const col = PAL[i % PAL.length]; glow(bx, by, 60, col, .55);
+    const g = c.createRadialGradient(bx - 8, by - 8, 2, bx, by, 26); g.addColorStop(0, '#fff'); g.addColorStop(.35, col); g.addColorStop(1, '#300');
+    ga(1); c.fillStyle = g; c.beginPath(); c.arc(bx, by, 26, 0, TAU); c.fill();
+    ga(1); c.fillStyle = '#ffd98a'; c.fillRect(bx - 6, by - 32, 12, 8);
+  });
+  imp = null;
+  c.save(); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'italic bold 104px Georgia, serif';
+  const gl = 30 + 12 * Math.sin(t * 3); c.shadowColor = '#ff9a2e'; c.shadowBlur = gl * S; ga(1); c.fillStyle = '#ffd98a';
+  c.fillText('Merry Christmas', W / 2, 92); c.restore();
+  winTree(t); drawSnow(.5); outlines('#a8c8ff', 4, .9);
 }
-function archOrRect(c, z) { if (z.type === 'arch') archPath(c, z.M, z.M, z.W, z.H); else { c.beginPath(); c.rect(z.M, z.M, z.W, z.H); } }
+const SCENE_FNS = [scSnow, scLights, scRipples, scOrn];
 
-/* ---------- Main loop ---------- */
+/* ================= Overlay effects (always on) ================= */
+function drawFx(t, dt) {
+  // pulses
+  pulses = pulses.filter(p => (p.t += dt) < 1.6);
+  for (const p of pulses) { const k = p.t / 1.6; ga(1 - k); c.strokeStyle = '#ffe9a8'; c.lineWidth = 6; c.beginPath(); c.arc(p.x, p.y, k * 320, 0, TAU); c.stroke(); }
+  // sparks
+  sparks = sparks.filter(s => (s.life -= dt * .9) > 0);
+  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 140 * dt; s.vx *= (1 - dt); glow(s.x, s.y, s.sz * s.life + 4, s.col, s.life); }
+  // wisp following the pointer (or wandering when idle)
+  glow(ptr.x, ptr.y, 120, '#ffc870', ptr.auto ? .35 : .6); glow(ptr.x, ptr.y, 30, '#ffffff', ptr.auto ? .35 : .7);
+  c.globalAlpha = 1;
+}
+
+/* ================= Frame ================= */
+let lastT = performance.now() / 1000;
 function frame(now) {
-  const t = now / 1000;
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, CW, CH);
+  const t = now / 1000, dt = Math.min(.05, t - lastT); lastT = t;
+  geom();
+  // idle wisp
+  if (performance.now() - ptr.last > 6000) {
+    const nx = W / 2 + Math.sin(t * .23) * W * .42, ny = H * .52 + Math.sin(t * .37 + 1) * H * .33;
+    ptr.vx = (nx - ptr.x) / Math.max(dt, .001); ptr.x = nx; ptr.y = ny; ptr.auto = true;
+    if (Math.random() < dt * 14) sparks.push({ x: nx, y: ny, vx: (Math.random() - .5) * 60, vy: -20, life: 1, col: PAL[Math.floor(Math.random() * 5)], sz: 9 });
+  }
+  updateSnow(t, dt);
+
+  c.setTransform(S, 0, 0, S, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
+  c.globalCompositeOperation = 'lighter';
   let idx, next, f = 0;
   if (lockScene >= 0) { idx = next = lockScene; }
   else {
-    const cyc = t / SCENE_SECONDS, local = (cyc % 1) * SCENE_SECONDS;
-    idx = Math.floor(cyc) % SCENES; next = (idx + 1) % SCENES;
+    const cyc = t / SCENE_SECONDS, local = (cyc % 1) * SCENE_SECONDS; idx = Math.floor(cyc) % SCENES; next = (idx + 1) % SCENES;
     if (local > SCENE_SECONDS - FADE_SECONDS) f = (local - (SCENE_SECONDS - FADE_SECONDS)) / FADE_SECONDS;
   }
-  for (const z of zones) if (z.on) { renderZone(z, t, idx, f, next); drawWarped(z); }
-  if (edit) drawEditOverlay(idx);
-  canvas.style.cursor = (edit || now - lastMove < 2500) ? 'default' : 'none';
+  if (idx === next) { A = 1; SCENE_FNS[idx](t, dt); }
+  else { A = 1 - f; SCENE_FNS[idx](t, dt); A = f; SCENE_FNS[next](t, dt); }
+  A = 1; drawFx(t, dt);
+  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+  if (edit) {
+    c.strokeStyle = 'rgba(0,255,255,.35)'; c.lineWidth = 1; c.beginPath();
+    for (let x = 0; x <= W; x += 100) { c.moveTo(x, 0); c.lineTo(x, H); } for (let y = 0; y <= H; y += 100) { c.moveTo(0, y); c.lineTo(W, y); } c.stroke();
+    c.strokeStyle = '#fff'; c.lineWidth = 3; L.wins.forEach(w => { archPath(w.x, w.y, w.w, w.h); c.stroke(); });
+    c.strokeStyle = '#0ff'; c.lineWidth = 6; c.strokeRect(0, 0, W, H);
+  }
+  drawOverlay(now);
   requestAnimationFrame(frame);
 }
 
-function drawEditOverlay(idx) {
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-  for (const z of zones) if (z.on) {
-    ctx.strokeStyle = '#0ff'; ctx.lineWidth = 2; ctx.beginPath();
-    z.q.forEach((p, i) => i ? ctx.lineTo(p[0] * CW, p[1] * CH) : ctx.moveTo(p[0] * CW, p[1] * CH)); ctx.closePath(); ctx.stroke();
-    z.q.forEach(p => { ctx.fillStyle = '#ff0'; ctx.fillRect(p[0] * CW - 7, p[1] * CH - 7, 14, 14); });
-  }
-  ctx.fillStyle = '#0f0'; ctx.font = '16px monospace';
-  ctx.fillText('EDIT: drag yellow corners · drag inside a zone to move · W wall · X export · I import · R reset · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 14, 24);
-  ctx.restore();
+function drawOverlay(now) {
+  o.setTransform(DPR, 0, 0, DPR, 0, 0); o.clearRect(0, 0, VW, VH);
+  ov.style.cursor = (edit || performance.now() - ptr.last < 2500) ? 'default' : 'none';
+  if (!edit) return;
+  o.strokeStyle = '#0ff'; o.lineWidth = 2; o.beginPath(); QP.forEach((p, i) => i ? o.lineTo(p[0], p[1]) : o.moveTo(p[0], p[1])); o.closePath(); o.stroke();
+  o.fillStyle = '#ff0'; QP.forEach(p => o.fillRect(p[0] - 8, p[1] - 8, 16, 16));
+  o.fillStyle = '#f90'; L.wins.forEach(w => { const [x, y] = applyH(Hm, w.x + w.w, w.y + w.h); o.fillRect(x - 8, y - 8, 16, 16); });
+  o.fillStyle = '#0f0'; o.font = '14px monospace';
+  o.fillText('EDIT · yellow = wall corners · orange = resize window · drag inside an arch = move it · X export · I import · R reset · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
 }
 
-/* ---------- Interaction ---------- */
-const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(zones.map(z => ({ q: z.q, on: z.on })))); } catch (e) {} };
-const inQuad = (q, x, y) => { let r = false; for (let i = 0, j = 3; i < 4; j = i++) { if ((q[i][1] > y) !== (q[j][1] > y) && x < (q[j][0] - q[i][0]) * (y - q[i][1]) / (q[j][1] - q[i][1]) + q[i][0]) r = !r; } return r; };
-const pos = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
-
-canvas.addEventListener('pointerdown', e => {
-  if (!edit) return;
-  const [x, y] = pos(e), rect = canvas.getBoundingClientRect(); let best = null, bd = 28 / rect.width;
-  for (const z of zones) if (z.on) z.q.forEach((p, k) => { const d = Math.hypot((p[0] - x), (p[1] - y) * rect.height / rect.width); if (d < bd) { bd = d; best = { z, k }; } });
-  if (best) drag = best;
-  else for (const z of [...zones].reverse()) if (z.on && inQuad(z.q, x, y)) { drag = { z, move: true, lx: x, ly: y }; break; }
-  if (drag) canvas.setPointerCapture(e.pointerId);
+/* ================= Interaction ================= */
+let drag = null;
+const evPos = e => { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+ov.addEventListener('pointerdown', e => {
+  const [sx, sy] = evPos(e);
+  if (!edit) { const [x, y] = toWall(sx, sy); burst(x, y, 36); imp = { x, y }; return; }
+  let best = null, bd = 26;
+  QP.forEach((p, k) => { const d = Math.hypot(p[0] - sx, p[1] - sy); if (d < bd) { bd = d; best = { kind: 'corner', k }; } });
+  L.wins.forEach((w, i) => { const [x, y] = applyH(Hm, w.x + w.w, w.y + w.h), d = Math.hypot(x - sx, y - sy); if (d < bd) { bd = d; best = { kind: 'resize', i }; } });
+  if (!best) { const [x, y] = toWall(sx, sy); L.wins.forEach((w, i) => { if (sdfWin(w, x, y) < 0) best = { kind: 'move', i, lx: x, ly: y }; }); }
+  drag = best; if (drag) ov.setPointerCapture(e.pointerId);
 });
-canvas.addEventListener('pointermove', e => {
-  lastMove = performance.now(); if (!drag) return;
-  const [x, y] = pos(e);
-  if (drag.move) { const dx = x - drag.lx, dy = y - drag.ly; drag.z.q.forEach(p => { p[0] += dx; p[1] += dy; }); drag.lx = x; drag.ly = y; }
-  else { drag.z.q[drag.k][0] = x; drag.z.q[drag.k][1] = y; }
+ov.addEventListener('pointermove', e => {
+  const [sx, sy] = evPos(e), [x, y] = toWall(sx, sy);
+  ptr.vx = x - ptr.x; ptr.vy = y - ptr.y; ptr.x = x; ptr.y = y; ptr.auto = false; ptr.last = performance.now();
+  if (!ptr.auto && Math.hypot(ptr.vx, ptr.vy) > 14) sparks.push({ x, y, vx: (Math.random() - .5) * 80, vy: -10, life: .8, col: PAL[Math.floor(Math.random() * 5)], sz: 8 });
+  if (!drag) return;
+  if (drag.kind === 'corner') { L.q[drag.k] = [sx / VW, sy / VH]; }
+  else if (drag.kind === 'resize') { const w = L.wins[drag.i]; w.w = Math.max(80, x - w.x); w.h = Math.max(w.w / 2 + 40, y - w.y); }
+  else { const w = L.wins[drag.i]; w.x += x - drag.lx; w.y += y - drag.ly; drag.lx = x; drag.ly = y; }
 });
-canvas.addEventListener('pointerup', () => { if (drag) save(); drag = null; });
+ov.addEventListener('pointerup', () => { if (drag) save(); drag = null; });
 
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'e') edit = !edit;
   else if (k === 'f') toggleFs();
-  else if (k === 'w') { zones[2].on = !zones[2].on; save(); }
   else if (k >= '0' && k <= '4') lockScene = parseInt(k, 10) - 1;
-  else if (k === 'x') prompt('Layout JSON (copy):', JSON.stringify(zones.map(z => ({ q: z.q.map(p => p.map(v => +v.toFixed(4))), on: z.on }))));
-  else if (k === 'i') { const s = prompt('Paste layout JSON:'); try { const a = JSON.parse(s); zones.forEach((z, i) => { z.q = a[i].q; z.on = a[i].on; }); save(); } catch (err) {} }
-  else if (k === 'r' && confirm('Reset layout?')) { DEFAULT_ZONES.forEach((d, i) => { zones[i].q = JSON.parse(JSON.stringify(d.q)); zones[i].on = d.on; }); save(); }
+  else if (k === 'x') prompt('Layout JSON (copy):', JSON.stringify({ q: L.q.map(p => p.map(v => +v.toFixed(4))), wins: L.wins.map(w => ({ x: Math.round(w.x), y: Math.round(w.y), w: Math.round(w.w), h: Math.round(w.h) })) }));
+  else if (k === 'i') { try { const s = JSON.parse(prompt('Paste layout JSON:')); if (s.q && s.wins) { L = s; save(); } } catch (err) {} }
+  else if (k === 'r' && confirm('Reset layout?')) { L = clone(DEF); save(); }
 });
 
 function toggleFs() { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); }
@@ -339,7 +390,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 const startEl = document.getElementById('start');
 if (params.has('nostart') || edit) startEl.remove();
-else startEl.addEventListener('click', () => { startEl.remove(); toggleFs(); keepAwake(); wake = wake || {}; });
+else startEl.addEventListener('click', () => { startEl.remove(); toggleFs(); keepAwake(); });
 
 requestAnimationFrame(frame);
 })();
