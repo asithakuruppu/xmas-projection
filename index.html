@@ -132,9 +132,10 @@ function burst(x, y, n) {
 let imp = null;
 
 /* ================= Snow ================= */
-const flakes = Array.from({ length: 320 }, (_, i) => ({ x: rnd(i) * W, y: rnd(i + 5) * H, r: 1.8 + rnd(i + 9) * 3.2, vy: 40 + rnd(i + 20) * 55, vx: 0, ph: rnd(i + 40) * 10 }));
+const flakes = Array.from({ length: 420 }, (_, i) => ({ x: rnd(i) * W, y: rnd(i + 5) * H, r: 1.8 + rnd(i + 9) * 3.2, vy: 40 + rnd(i + 20) * 55, vx: 0, ph: rnd(i + 40) * 10 }));
 const BIN = 8, NB = Math.ceil(W / BIN) + 1, heap = new Float32Array(NB);
 const heapAt = x => heap[clamp(Math.floor(x / BIN), 0, NB - 1)];
+const TURBO = params.has('turbo') ? 25 : 1, CAPN = 48, cap = [new Float32Array(CAPN), new Float32Array(CAPN)];
 function updateSnow(t, dt) {
   const wins = L.wins;
   for (const f of flakes) {
@@ -142,7 +143,7 @@ function updateSnow(t, dt) {
     f.x += f.vx * dt; f.y += f.vy * dt;
     const dx = f.x - ptr.x, dy = f.y - ptr.y, d = Math.hypot(dx, dy);
     if (d < 170 && d > .1) { const p = (1 - d / 170) * 520 * dt; f.x += dx / d * p; f.y += dy / d * p; }
-    for (const w of wins) {
+    for (const [wi, w] of wins.entries()) {
       const dd = sdfWin(w, f.x, f.y) - (f.r + 40);
       if (dd < 0) {
         const nx = sdfWin(w, f.x + 1, f.y) - sdfWin(w, f.x - 1, f.y), ny = sdfWin(w, f.x, f.y + 1) - sdfWin(w, f.x, f.y - 1), nl = Math.hypot(nx, ny) || 1;
@@ -150,23 +151,41 @@ function updateSnow(t, dt) {
         f.x -= ux * dd; f.y -= uy * dd;
         const tx = -ux * uy, ty = 1 - uy * uy, tl = Math.hypot(tx, ty) || 1;
         f.vx = (tx / tl) * f.vy * 1.4 * (Math.abs(tx) < .02 ? (rnd(f.ph) < .5 ? 1 : -1) : 1);
+        if (uy < -.55 && f.y < w.y + w.w / 2 + 30 && Math.random() < .3) {
+          const b = clamp(Math.floor((f.x - (w.x - 60)) / ((w.w + 120) / CAPN)), 0, CAPN - 1);
+          cap[wi][b] = Math.min(cap[wi][b] + 2.5 * TURBO, 30); f.y = -10; f.x = Math.random() * W; break;
+        }
       }
     }
     if (f.x < -30) f.x = W + 30; if (f.x > W + 30) f.x = -30;
     if (f.y > H - heapAt(f.x)) {
-      const i = clamp(Math.floor(f.x / BIN), 0, NB - 1); heap[i] = Math.min(heap[i] + 1.4, 60);
-      for (let k = -1; k <= 1; k += 2) { const j = i + k; if (j >= 0 && j < NB && heap[i] - heap[j] > 3) { heap[i] -= .6; heap[j] += .6; } }
+      const i = clamp(Math.floor(f.x / BIN), 0, NB - 1); const amt = 3 * TURBO, wts = [.08, .17, .5, .17, .08];
+      for (let k = -2; k <= 2; k++) { const j = i + k; if (j >= 0 && j < NB) heap[j] = Math.min(heap[j] + amt * wts[k + 2], 150); }
+      for (let rep = 0; rep < 2; rep++) for (let k = -3; k <= 3; k++) { const j = i + k; if (j > 0 && j < NB - 1) { const av = (heap[j - 1] + heap[j + 1]) / 2; if (heap[j] > av + 3) { const d = (heap[j] - av - 3) * .25; heap[j] -= d; heap[j - 1] += d / 2; heap[j + 1] += d / 2; } } }
       f.y = -10; f.x = Math.random() * W;
     }
   }
-  for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .004);
+  for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .0008);
+  for (const cp of cap) for (let i = 0; i < CAPN; i++) cp[i] = Math.max(0, cp[i] - .0006);
 }
 function drawSnow(a) {
   ga(.9 * a); c.fillStyle = '#fff';
   for (const f of flakes) { c.beginPath(); c.arc(f.x, f.y, f.r, 0, TAU); c.fill(); }
-  ga(.95 * a); c.beginPath(); c.moveTo(0, H);
+}
+function drawPile() {
+  c.globalAlpha = 1; c.fillStyle = '#f2f7ff';
+  c.beginPath(); c.moveTo(0, H);
   for (let i = 0; i < NB; i++) c.lineTo(i * BIN, H - heap[i]);
-  c.lineTo(W, H); c.closePath(); c.fillStyle = '#eef4ff'; c.fill();
+  c.lineTo(W, H); c.closePath(); c.fill();
+  L.wins.forEach((w, wi) => {
+    const r = w.w / 2, cy = w.y + r, cx = w.x + r, R = r + GOFF + 12, bw = (w.w + 120) / CAPN;
+    for (let b = 0; b < CAPN; b++) {
+      const h = cap[wi][b]; if (h < .5) continue;
+      const x = w.x - 60 + (b + .5) * bw, dx = x - cx; if (Math.abs(dx) >= R * .97) continue;
+      const y = cy - Math.sqrt(R * R - dx * dx);
+      c.beginPath(); c.ellipse(x, y + 3, bw * .85, h, 0, 0, TAU); c.fill();
+    }
+  });
 }
 
 /* ================= Window interiors ================= */
@@ -296,9 +315,9 @@ function archGarland(t) {
   c.globalAlpha = 1; c.lineCap = 'round'; c.lineJoin = 'round';
   for (const [wi, w] of L.wins.entries()) {
     // thick base rope
-    c.strokeStyle = '#0a4a22'; c.lineWidth = 30;
+    c.strokeStyle = '#0a4a22'; c.lineWidth = 40;
     c.beginPath(); archPath(w.x - GOFF, w.y - GOFF, w.w + 2 * GOFF, w.h + GOFF); c.stroke();
-    const N = 170, pts = [];
+    const N = 230, pts = [];
     for (let i = 0; i <= N; i++) {
       const s = i / N, p = archPoint(s, w, GOFF), q1 = archPoint(Math.max(0, s - .004), w, GOFF), q2 = archPoint(Math.min(1, s + .004), w, GOFF);
       const tx = q2[0] - q1[0], ty = q2[1] - q1[1], tl = Math.hypot(tx, ty) || 1;
@@ -316,21 +335,45 @@ function archGarland(t) {
       }
       c.stroke();
     }
-    // baubles, berries and tiny lights
+    // gold ribbon spiralling along the garland
+    c.strokeStyle = '#e8b84a'; c.lineWidth = 4; c.beginPath();
+    pts.forEach((p, k) => { const o2 = Math.sin(k * .32) * 13, x = p.x + p.nx * o2, y = p.y + p.ny * o2; k ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.stroke();
+    // ornaments, flowers, candy canes, cones, stars, lights
     for (const p of pts) {
-      const m = p.i % 12;
-      if (m === 3 || m === 9) {                       // bauble
-        const j = p.i + wi * 50, col = PAL[(m === 3 ? j : j + 2) % 5], x = p.x + p.nx * 8, y = p.y + p.ny * 8;
-        glow(x, y, 26, col, .5);
-        const g = c.createRadialGradient(x - 4, y - 4, 1, x, y, 13); g.addColorStop(0, '#ffffff'); g.addColorStop(.4, col); g.addColorStop(1, '#2a0000');
-        ga(1); c.fillStyle = g; c.beginPath(); c.arc(x, y, 13, 0, TAU); c.fill();
-        ga(1); c.fillStyle = '#ffd98a'; c.fillRect(x - 3, y - 17, 6, 5);
-      } else if (m === 6) {                           // berry cluster
-        ga(1); c.fillStyle = '#e0192a';
-        for (let b = 0; b < 3; b++) { c.beginPath(); c.arc(p.x + p.nx * 4 + b * 7 - 7, p.y + p.ny * 4 + (b % 2) * 6, 5.5, 0, TAU); c.fill(); }
-      } else if (m === 0) {                           // twinkling warm light
-        const tw = .45 + .55 * Math.max(0, Math.sin(t * 2.4 + p.i * .9));
-        glow(p.x + p.nx * 12, p.y + p.ny * 12, 14 + 8 * tw, '#ffd23b', tw);
+      const i = p.i, m = i % 10, j = i + wi * 50, x0 = p.x + p.nx * 6, y0 = p.y + p.ny * 6;
+      if (m === 2 || m === 7) {                                   // baubles, two sizes + gold
+        const R2 = m === 2 ? 15 : 11, col = (i % 20 === 7) ? '#f5c542' : PAL[(j + m) % 5], x = x0 + p.nx * 8, y = y0 + p.ny * 8;
+        glow(x, y, R2 * 2.2, col, .45);
+        const g = c.createRadialGradient(x - R2 * .3, y - R2 * .3, 1, x, y, R2); g.addColorStop(0, '#ffffff'); g.addColorStop(.4, col); g.addColorStop(1, '#2a0000');
+        ga(1); c.fillStyle = g; c.beginPath(); c.arc(x, y, R2, 0, TAU); c.fill();
+        c.fillStyle = '#ffd98a'; c.fillRect(x - 3, y - R2 - 4, 6, 5);
+      } else if (m === 5) {                                       // berries
+        c.fillStyle = '#e0192a';
+        for (let b2 = 0; b2 < 4; b2++) { c.beginPath(); c.arc(x0 + b2 * 6 - 9, y0 + (b2 % 2) * 6, 5, 0, TAU); c.fill(); }
+        c.fillStyle = 'rgba(255,255,255,.7)'; c.beginPath(); c.arc(x0 - 10, y0 - 2, 1.6, 0, TAU); c.fill();
+      } else if (m === 0 || m === 4 || m === 8) {                 // tiny twinkle lights
+        const tw = .4 + .6 * Math.max(0, Math.sin(t * 2.6 + i * .9));
+        glow(p.x + p.nx * 14, p.y + p.ny * 14, 13 + 8 * tw, PAL[(i / 2 | 0) % 5], tw);
+      }
+      if (i % 23 === 11) {                                        // poinsettia
+        const x = p.x + p.nx * 6, y = p.y + p.ny * 6;
+        c.fillStyle = '#1c8a3c'; for (let l = 0; l < 6; l++) { c.save(); c.translate(x, y); c.rotate(l * 1.05 + .5); c.beginPath(); c.ellipse(0, -20, 5, 14, 0, 0, TAU); c.fill(); c.restore(); }
+        c.fillStyle = '#d9142a'; for (let l = 0; l < 6; l++) { c.save(); c.translate(x, y); c.rotate(l * 1.05); c.beginPath(); c.ellipse(0, -14, 8, 17, 0, 0, TAU); c.fill(); c.restore(); }
+        c.fillStyle = '#ffd23b'; c.beginPath(); c.arc(x, y, 5.5, 0, TAU); c.fill();
+      } else if (i % 29 === 17) {                                 // candy cane
+        const x = x0 + p.nx * 10, y = y0 + p.ny * 10;
+        c.save(); c.translate(x, y); c.rotate(Math.atan2(p.ny, p.nx) + Math.PI / 2 + .2); c.lineCap = 'butt';
+        c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -30); c.arc(8, -30, 8, Math.PI, 0); c.lineWidth = 7; c.strokeStyle = '#ffffff'; c.stroke();
+        c.setLineDash([5, 5]); c.lineWidth = 7; c.strokeStyle = '#d9142a'; c.stroke(); c.setLineDash([]); c.restore(); c.lineCap = 'round';
+      } else if (i % 31 === 25) {                                 // pine cone
+        const x = x0 + p.nx * 6, y = y0 + p.ny * 6;
+        c.save(); c.translate(x, y); c.rotate(Math.atan2(p.ny, p.nx) + Math.PI / 2);
+        c.fillStyle = '#7a4a22'; c.beginPath(); c.ellipse(0, 8, 8, 14, 0, 0, TAU); c.fill();
+        c.strokeStyle = '#4a2a10'; c.lineWidth = 1.6; c.beginPath(); for (let l = -2; l <= 3; l++) { c.moveTo(-8, l * 4 + 8); c.lineTo(0, l * 4 + 12); c.lineTo(8, l * 4 + 8); } c.stroke(); c.restore();
+      } else if (i % 19 === 13) {                                 // gold star
+        const x = p.x + p.nx * 10, y = p.y + p.ny * 10; glow(x, y, 26, '#ffd23b', .6);
+        c.fillStyle = '#ffd23b'; star(x, y, 12, t * .4 + i);c.fill();
       }
     }
     // red bow at the crown
@@ -383,7 +426,7 @@ function frame(now) {
   }
   if (idx === next) { A = 1; SCENE_FNS[idx](t, dt); }
   else { A = 1 - f; SCENE_FNS[idx](t, dt); A = f; SCENE_FNS[next](t, dt); }
-  A = 1; c.globalCompositeOperation = 'source-over'; archGarland(t); c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
+  A = 1; c.globalCompositeOperation = 'source-over'; archGarland(t); drawPile(); c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
   c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
   if (edit) {
     c.strokeStyle = 'rgba(0,255,255,.35)'; c.lineWidth = 1; c.beginPath();
