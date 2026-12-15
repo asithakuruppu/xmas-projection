@@ -28,7 +28,7 @@
 
 /* ================= Config ================= */
 const W = 1600, H = 900, S = 1.25;          // wall texture units / backing scale
-const BUILD = '1797321638';   // changes on every deploy; the page reloads itself when it sees a newer one
+const BUILD = '1797321693';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
 const STORE_KEY = 'xmas-wall-v2';
 const BAKED_LAYOUT = null;                  // paste exported JSON here to ship a fixed alignment
@@ -458,6 +458,32 @@ function archGarland(t) {
   c.globalAlpha = 1;
 }
 
+/* ================= Pillar: animated candy-cane column (opaque, so wall content never shows on it) ================= */
+let pillarOn = true;
+function drawPillar(t) {
+  const m = L.mask;
+  c.save(); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+  c.beginPath(); c.rect(m.x, m.y, m.w, m.h); c.clip();
+  c.fillStyle = '#04080f'; c.fillRect(m.x, m.y, m.w, m.h);
+  if (pillarOn) {
+    const cx = m.x + m.w / 2, sw = Math.max(26, m.w * .34), scroll = (t * 20) % (2 * sw);
+    c.save(); c.translate(cx, m.y + m.h / 2); c.rotate(-.9);                       // candy-cane spiral stripes slowly climbing
+    for (let i = -50; i < 50; i++) { c.fillStyle = (i & 1) ? '#f7f7f7' : '#d9142a'; c.fillRect(-1800, i * sw + scroll, 3600, sw + 1); }
+    c.restore();
+    const g = c.createLinearGradient(m.x, 0, m.x + m.w, 0);                          // cylinder shading
+    g.addColorStop(0, 'rgba(0,0,0,.75)'); g.addColorStop(.25, 'rgba(0,0,0,.1)'); g.addColorStop(.5, 'rgba(255,255,255,.08)'); g.addColorStop(.75, 'rgba(0,0,0,.1)'); g.addColorStop(1, 'rgba(0,0,0,.75)');
+    c.fillStyle = g; c.fillRect(m.x, m.y, m.w, m.h);
+    for (let y = m.y - 20, i = 0; y < m.y + m.h + 20; y += 30, i++) {                // string of lights spiralling up the column
+      const ph = y * .018 - t * .7, x = cx + Math.sin(ph) * m.w * .36, front = Math.cos(ph) > -.2;
+      if (!front) continue;
+      const b = .35 + .65 * Math.max(0, Math.sin(t * 3 - i * .55));
+      glow(x, y, 16 + 8 * b, PAL[i % 5], b);
+    }
+    for (let i = 0; i < 14; i++) { const x = m.x + 8 + rnd(i) * (m.w - 16), y = m.y + rnd(i + 30) * m.h, a = Math.max(0, Math.sin(t * 1.7 + i * 2.9)); if (a > .05) glow(x, y, 9 + 9 * a, '#fff4c2', a); }
+  }
+  c.restore();
+}
+
 /* ================= Overlay effects (always on) ================= */
 function drawFx(t, dt) {
   // pulses
@@ -498,8 +524,7 @@ function frame(now) {
   A = 1; c.save(); c.translate(Math.sin(t / 137) * 4, Math.cos(t / 113) * 4); outlines('#ffe2b0', 4, .8); c.restore();
   A = 1; c.globalCompositeOperation = 'source-over';
   c.save(); c.translate(Math.sin(t / 137) * 4, Math.cos(t / 113) * 4); archGarland(t); c.restore();   // slow pixel-orbit against burn-in
-  drawFrontSnow(); drawPile(); c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
-  c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.fillStyle = '#000'; c.fillRect(L.mask.x, L.mask.y, L.mask.w, L.mask.h);   // pillar: no light
+  drawFrontSnow(); drawPile(); drawPillar(t); c.globalAlpha = 1; c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
   c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
   if (edit) {
     c.strokeStyle = bright ? '#00ffff' : 'rgba(0,255,255,.35)'; c.lineWidth = bright ? 3 : 1; c.beginPath();
@@ -521,7 +546,7 @@ function drawOverlay(now) {
   o.fillStyle = '#f90'; L.wins.forEach(w => { const [x, y] = applyH(Hm, w.x + w.w, w.y + w.h); o.fillRect(x - 8, y - 8, 16, 16); });
   { const [x, y] = applyH(Hm, L.mask.x + L.mask.w, L.mask.y + L.mask.h); o.fillStyle = '#ff3b3b'; o.fillRect(x - 8, y - 8, 16, 16); }
   o.fillStyle = '#0f0'; o.font = '14px monospace';
-  o.fillText('build ' + BUILD + (bright ? ' · BRIGHT' : '') + ' · B bright · EDIT · yellow = wall corners · orange = resize window · drag inside an arch = move it · red = pillar mask (drag inside it or shift-drag to move) · X export · I import · R reset · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
+  o.fillText('build ' + BUILD + (bright ? ' · BRIGHT' : '') + ' · B bright · EDIT · yellow = wall corners · orange = resize window · drag inside an arch = move it · red = pillar (drag inside it or shift-drag to move) · K pillar animation on/off · X export · I import · R reset · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
 }
 
 /* ================= Interaction ================= */
@@ -559,6 +584,7 @@ addEventListener('keydown', e => {
   if (k === 'e') edit = !edit;
   else if (k === 'f') toggleFs();
   else if (k === 'b') bright = !bright;
+  else if (k === 'k') pillarOn = !pillarOn;                  // K: pillar animation on/off (off = plain black, no light)
   else if (k === 'p') { pileStart = Date.now(); try { localStorage.setItem(pileKey, pileStart); } catch (err) {} heap.fill(0); }
   else if (k >= '0' && k <= '4') lockScene = parseInt(k, 10) - 1;
   else if (k === 'x') prompt('Layout JSON (copy):', JSON.stringify({ q: L.q.map(p => p.map(v => +v.toFixed(4))), wins: L.wins.map(w => ({ x: Math.round(w.x), y: Math.round(w.y), w: Math.round(w.w), h: Math.round(w.h) })), mask: { x: Math.round(L.mask.x), y: Math.round(L.mask.y), w: Math.round(L.mask.w), h: Math.round(L.mask.h) } }));
