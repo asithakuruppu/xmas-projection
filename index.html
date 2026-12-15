@@ -28,7 +28,7 @@
 
 /* ================= Config ================= */
 const W = 1600, H = 900, S = 1.25;          // wall texture units / backing scale
-const BUILD = '1797319432';   // changes on every deploy; the page reloads itself when it sees a newer one
+const BUILD = '1797319542';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
 const STORE_KEY = 'xmas-wall-v2';
 const BAKED_LAYOUT = null;                  // paste exported JSON here to ship a fixed alignment
@@ -138,7 +138,10 @@ function burst(x, y, n) {
 let imp = null;
 
 /* ================= Snow ================= */
-const flakes = Array.from({ length: 520 }, (_, i) => ({ x: rnd(i) * W, y: rnd(i + 5) * H, r: 1.8 + rnd(i + 9) * 3.2, vy: 40 + rnd(i + 20) * 55, vx: 0, ph: rnd(i + 40) * 10 }));
+const flakes = Array.from({ length: 520 }, (_, i) => {
+  const r = 1.8 + rnd(i + 9) * 3.2;               // bigger flake = heavier/closer: falls faster, follows wind less
+  return { x: rnd(i) * W, y: rnd(i + 5) * H, r, ph: rnd(i + 40) * 10, term: 24 + r * 14, k: clamp(2.4 - r * .3, .8, 2.2), fl: (5.4 - r) * 3.2, vx: 0, vy: 24 + r * 14 };
+});
 const BIN = 8, NB = Math.ceil(W / BIN) + 1, heap = new Float32Array(NB);
 const heapAt = x => heap[clamp(Math.floor(x / BIN), 0, NB - 1)];
 const TURBO = params.has('turbo') ? 25 : 1, CAPN = 48, cap = [new Float32Array(CAPN), new Float32Array(CAPN)];
@@ -146,7 +149,16 @@ const PILE_MIN = parseFloat(params.get('pilemin')) || 180;            // minutes
 const pileKey = 'xmas-pile-start';
 let pileStart = 0; try { if (!params.has('pilereset')) pileStart = +localStorage.getItem(pileKey) || 0; } catch (e) {}
 if (!pileStart) { pileStart = Date.now(); try { localStorage.setItem(pileKey, pileStart); } catch (e) {} }
-let pileBase = 0, chunks = [], capNext = [26, 26];
+let pileBase = 0, chunks = [], capStart = [0, 0], capInt = [0, 0];
+const capMin = parseFloat(params.get('capmin'));                         // test override: minutes between crashes
+const newCapInt = () => (capMin ? capMin * (.8 + .4 * Math.random()) : 12 + 13 * Math.random()) * 60000;   // normally 12-25 min per arch
+for (let i = 0; i < 2; i++) { capInt[i] = newCapInt(); capStart[i] = Date.now() - capInt[i] * (.1 + .4 * Math.random()); }
+const capFill = wi => clamp((Date.now() - capStart[wi]) / capInt[wi], 0, 1);
+function capH(wi, b) {                      // slowly growing cap thickness: shape * time-fill + small bumps from landing flakes
+  const w = L.wins[wi], r = w.w / 2, R = r + GOFF + 12, bw = (w.w + 120) / CAPN, dx = w.x - 60 + (b + .5) * bw - (w.x + r);
+  if (Math.abs(dx) >= R * .97) return 0;
+  return 26 * (.35 + .65 * Math.cos(dx / R * Math.PI / 2)) * capFill(wi) + cap[wi][b];
+}
 const pileLevelAt = x => pileBase * (1 + .05 * Math.sin(x * .011 + 1) + .03 * Math.sin(x * .027)) + heapAt(x);
 function depositWide(x, amt) {
   const i = clamp(Math.floor(x / BIN), 0, NB - 1), wt = [.03, .07, .12, .18, .2, .18, .12, .07, .03];
@@ -155,57 +167,62 @@ function depositWide(x, amt) {
 function crashCap(wi) {                       // the snow cap on an arch breaks loose and slides/falls down
   const w = L.wins[wi], r = w.w / 2, cy = w.y + r, cx = w.x + r, R = r + GOFF + 12, bw = (w.w + 120) / CAPN;
   for (let b = 0; b < CAPN; b++) {
-    const h = cap[wi][b]; if (h < 1) continue;
+    const h = capH(wi, b); if (h < 1) continue;
     const x = w.x - 60 + (b + .5) * bw, dx = x - cx; cap[wi][b] = 0; if (Math.abs(dx) >= R * .97) continue;
     const y = cy - Math.sqrt(R * R - dx * dx), n = Math.max(1, Math.round(h / 7));
     for (let k = 0; k < n; k++) chunks.push({ x: x + (Math.random() - .5) * bw, y: y + 3, vx: (dx === 0 ? 1 : Math.sign(dx)) * (30 + Math.random() * 110), vy: 0, m: h / n, r: 5 + h / n * 1.2, wait: Math.random() * .9 });
   }
-  capNext[wi] = 22 + Math.random() * 7;
+  capStart[wi] = Date.now(); capInt[wi] = newCapInt();
 }
 for (let i = 0; i < NB; i++) heap[i] = 22 + 9 * Math.sin(i * .17) + 6 * Math.sin(i * .41 + 1);   // start with a visible drift
 function updateSnow(t, dt) {
   const wins = L.wins;
   pileBase = (H / 2 - 40) * clamp((Date.now() - pileStart) / (PILE_MIN * 60000), 0, 1);
+  const gust = (x, y) => Math.sin(t * .4 + y * .004) * 22 + Math.sin(t * .93 + x * .006 + y * .003) * 11 + Math.sin(t * .17) * 8;   // smooth drifting wind field (px/s)
   for (const f of flakes) {
-    f.vx += (Math.sin(t * .3 + f.ph) * 14 - f.vx) * Math.min(1, dt * 1.5);
-    f.x += f.vx * dt; f.y += f.vy * dt;
+    // Stokes-like drag: velocity relaxes toward (air velocity + terminal fall speed); light flakes follow the air faster
+    const kk = Math.min(1, f.k * dt);
+    f.vx += (gust(f.x, f.y) + Math.sin(t * 2.1 + f.ph * 3) * f.fl - f.vx) * kk;
+    f.vy += (f.term + Math.sin(t * .7 + f.x * .01) * 5 - f.vy) * kk;
+    // pointer = a moving blast of air: acceleration away from it, falling off with distance
     const dx = f.x - ptr.x, dy = f.y - ptr.y, d = Math.hypot(dx, dy);
-    if (d < 170 && d > .1) { const p = (1 - d / 170) * 520 * dt; f.x += dx / d * p; f.y += dy / d * p; }
+    if (d < 190 && d > .1) { const a2 = (1 - d / 190) ** 2 * 1500; f.vx += dx / d * a2 * dt; f.vy += dy / d * a2 * dt; }
+    f.x += f.vx * dt; f.y += f.vy * dt;
     for (const [wi, w] of wins.entries()) {
       const dd = sdfWin(w, f.x, f.y) - (f.r + 40);
-      if (dd < 0) {
+      if (dd < 0) {                                // contact with the garland/arch surface
         const nx = sdfWin(w, f.x + 1, f.y) - sdfWin(w, f.x - 1, f.y), ny = sdfWin(w, f.x, f.y + 1) - sdfWin(w, f.x, f.y - 1), nl = Math.hypot(nx, ny) || 1;
         const ux = nx / nl, uy = ny / nl;
         f.x -= ux * dd; f.y -= uy * dd;
-        const tx = -ux * uy, ty = 1 - uy * uy, tl = Math.hypot(tx, ty) || 1;
-        f.vx = (tx / tl) * f.vy * 1.4 * (Math.abs(tx) < .02 ? (rnd(f.ph) < .5 ? 1 : -1) : 1);
-        if (uy < -.55 && f.y < w.y + w.w / 2 + 30 && Math.random() < .3) {
+        const vn = f.vx * ux + f.vy * uy; if (vn < 0) { f.vx -= 1.15 * vn * ux; f.vy -= 1.15 * vn * uy; }   // remove inward velocity, tiny bounce
+        f.vx *= 1 - .8 * dt;                       // surface friction
+        if (uy < -.9) f.vx += (Math.sign(f.x - (w.x + w.w / 2)) || 1) * 40 * dt;   // balanced on the crown: roll off to a side
+        if (uy < -.55 && f.y < w.y + w.w / 2 + 30 && Math.random() < .02) {
           const b = clamp(Math.floor((f.x - (w.x - 60)) / ((w.w + 120) / CAPN)), 0, CAPN - 1);
-          cap[wi][b] = Math.min(cap[wi][b] + 6 * TURBO, 30); f.y = -10; f.x = Math.random() * W; break;
+          cap[wi][b] = Math.min(cap[wi][b] + 1.2, 5); f.y = -10; f.x = Math.random() * W; break;
         }
       }
     }
     if (f.x < -30) f.x = W + 30; if (f.x > W + 30) f.x = -30;
     if (f.y > H - pileLevelAt(f.x)) {
-      const i = clamp(Math.floor(f.x / BIN), 0, NB - 1); const amt = 9 * TURBO, wts = [.08, .17, .5, .17, .08];
-      for (let k = -2; k <= 2; k++) { const j = i + k; if (j >= 0 && j < NB) heap[j] = Math.min(heap[j] + amt * wts[k + 2], 150); }
-      for (let rep = 0; rep < 2; rep++) for (let k = -3; k <= 3; k++) { const j = i + k; if (j > 0 && j < NB - 1) { const av = (heap[j - 1] + heap[j + 1]) / 2; if (heap[j] > av + 3) { const d = (heap[j] - av - 3) * .25; heap[j] -= d; heap[j - 1] += d / 2; heap[j + 1] += d / 2; } } }
-      f.y = -10; f.x = Math.random() * W;
+      depositWide(f.x, 9 * TURBO * .7);
+      for (let rep = 0; rep < 2; rep++) for (let k = -3; k <= 3; k++) { const j = clamp(Math.floor(f.x / BIN), 0, NB - 1) + k; if (j > 0 && j < NB - 1) { const av = (heap[j - 1] + heap[j + 1]) / 2; if (heap[j] > av + 3) { const d2 = (heap[j] - av - 3) * .25; heap[j] -= d2; heap[j - 1] += d2 / 2; heap[j + 1] += d2 / 2; } } }
+      f.y = -10; f.x = Math.random() * W; f.vy = f.term * .5;
     }
   }
   for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .0003 - heap[i] * .0006);
-  for (const cp of cap) for (let i = 0; i < CAPN; i++) cp[i] = Math.max(0, cp[i] - .0003 - cp[i] * .0008);
-  for (let wi = 0; wi < 2; wi++) if (Math.max(...cap[wi]) >= capNext[wi]) crashCap(wi);
+  for (const cp of cap) for (let i = 0; i < CAPN; i++) cp[i] = Math.max(0, cp[i] * .996);
+  for (let wi = 0; wi < 2; wi++) if (capFill(wi) >= 1) crashCap(wi);
   chunks = chunks.filter(k => {
     if ((k.wait -= dt) > 0) return true;
-    k.vy += 520 * dt; k.x += k.vx * dt; k.y += k.vy * dt;
+    k.vy += 1400 * dt; k.vx *= 1 - .3 * dt; k.x += k.vx * dt; k.y += k.vy * dt;
     for (const w of wins) {
       const dd = sdfWin(w, k.x, k.y) - (k.r + 36);
       if (dd < 0) {
         const nx = sdfWin(w, k.x + 1, k.y) - sdfWin(w, k.x - 1, k.y), ny = sdfWin(w, k.x, k.y + 1) - sdfWin(w, k.x, k.y - 1), nl = Math.hypot(nx, ny) || 1, ux = nx / nl, uy = ny / nl;
         k.x -= ux * dd; k.y -= uy * dd;
         const vn = k.vx * ux + k.vy * uy; if (vn < 0) { k.vx -= 1.2 * vn * ux; k.vy -= 1.2 * vn * uy; }
-        k.vx += Math.sign(k.x - (w.x + w.w / 2)) * 40 * dt;
+        k.vx += Math.sign(k.x - (w.x + w.w / 2)) * 90 * dt;
       }
     }
     if (k.y > H - pileLevelAt(k.x)) {
@@ -229,8 +246,8 @@ function drawGlassSnow(t) {       // snow seen falling through the window glass
   L.wins.forEach((w, wi) => {
     c.save(); archPath(w.x, w.y, w.w, w.h); c.clip(); ga(.85); c.fillStyle = '#fff'; c.beginPath();
     for (let i = 0; i < 110; i++) {
-      const sp = 28 + rnd(i + wi * 200 + 9) * 40, r = 1.6 + rnd(i + wi * 200 + 3) * 2.6;
-      const x = w.x + rnd(i + wi * 200) * w.w + Math.sin(t * .7 + i) * 12, y = w.y + ((t * sp + rnd(i + wi * 200 + 7) * w.h) % w.h);
+      const r = 1.8 + rnd(i + wi * 200 + 3) * 3.2, sp = 24 + r * 14;
+      const y = w.y + ((t * sp + rnd(i + wi * 200 + 7) * w.h) % w.h), x = w.x + rnd(i + wi * 200) * w.w - 55 * Math.cos(t * .4 + y * .004) * (1.2 - r * .15) + Math.sin(t * 2.1 + i) * (5.4 - r) * 1.6;
       c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU);
     }
     c.fill(); c.restore();
@@ -245,7 +262,7 @@ function drawPile() {
   L.wins.forEach((w, wi) => {
     const r = w.w / 2, cy = w.y + r, cx = w.x + r, R = r + GOFF + 12, bw = (w.w + 120) / CAPN;
     for (let b = 0; b < CAPN; b++) {
-      const h = cap[wi][b]; if (h < .5) continue;
+      const h = capH(wi, b); if (h < .5) continue;
       const x = w.x - 60 + (b + .5) * bw, dx = x - cx; if (Math.abs(dx) >= R * .97) continue;
       const y = cy - Math.sqrt(R * R - dx * dx);
       c.beginPath(); c.ellipse(x, y + 3, bw * .85, h, 0, 0, TAU); c.fill();
