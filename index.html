@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Christmas Projection</title>
 <style>
@@ -27,6 +28,7 @@
 
 /* ================= Config ================= */
 const W = 1600, H = 900, S = 1.25;          // wall texture units / backing scale
+const BUILD = '1797319117';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
 const STORE_KEY = 'xmas-wall-v2';
 const BAKED_LAYOUT = null;                  // paste exported JSON here to ship a fixed alignment
@@ -140,6 +142,7 @@ const flakes = Array.from({ length: 520 }, (_, i) => ({ x: rnd(i) * W, y: rnd(i 
 const BIN = 8, NB = Math.ceil(W / BIN) + 1, heap = new Float32Array(NB);
 const heapAt = x => heap[clamp(Math.floor(x / BIN), 0, NB - 1)];
 const TURBO = params.has('turbo') ? 25 : 1, CAPN = 48, cap = [new Float32Array(CAPN), new Float32Array(CAPN)];
+for (let i = 0; i < NB; i++) heap[i] = 22 + 9 * Math.sin(i * .17) + 6 * Math.sin(i * .41 + 1);   // start with a visible drift
 function updateSnow(t, dt) {
   const wins = L.wins;
   for (const f of flakes) {
@@ -157,20 +160,20 @@ function updateSnow(t, dt) {
         f.vx = (tx / tl) * f.vy * 1.4 * (Math.abs(tx) < .02 ? (rnd(f.ph) < .5 ? 1 : -1) : 1);
         if (uy < -.55 && f.y < w.y + w.w / 2 + 30 && Math.random() < .3) {
           const b = clamp(Math.floor((f.x - (w.x - 60)) / ((w.w + 120) / CAPN)), 0, CAPN - 1);
-          cap[wi][b] = Math.min(cap[wi][b] + 2.5 * TURBO, 30); f.y = -10; f.x = Math.random() * W; break;
+          cap[wi][b] = Math.min(cap[wi][b] + 6 * TURBO, 30); f.y = -10; f.x = Math.random() * W; break;
         }
       }
     }
     if (f.x < -30) f.x = W + 30; if (f.x > W + 30) f.x = -30;
     if (f.y > H - heapAt(f.x)) {
-      const i = clamp(Math.floor(f.x / BIN), 0, NB - 1); const amt = 3 * TURBO, wts = [.08, .17, .5, .17, .08];
+      const i = clamp(Math.floor(f.x / BIN), 0, NB - 1); const amt = 9 * TURBO, wts = [.08, .17, .5, .17, .08];
       for (let k = -2; k <= 2; k++) { const j = i + k; if (j >= 0 && j < NB) heap[j] = Math.min(heap[j] + amt * wts[k + 2], 150); }
       for (let rep = 0; rep < 2; rep++) for (let k = -3; k <= 3; k++) { const j = i + k; if (j > 0 && j < NB - 1) { const av = (heap[j - 1] + heap[j + 1]) / 2; if (heap[j] > av + 3) { const d = (heap[j] - av - 3) * .25; heap[j] -= d; heap[j - 1] += d / 2; heap[j + 1] += d / 2; } } }
       f.y = -10; f.x = Math.random() * W;
     }
   }
-  for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .0008);
-  for (const cp of cap) for (let i = 0; i < CAPN; i++) cp[i] = Math.max(0, cp[i] - .0006);
+  for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .0003 - heap[i] * .0006);
+  for (const cp of cap) for (let i = 0; i < CAPN; i++) cp[i] = Math.max(0, cp[i] - .0003 - cp[i] * .0008);
 }
 function drawSnow(a) {            // flakes behind the garland
   ga(.9 * a); c.fillStyle = '#fff';
@@ -467,7 +470,7 @@ function drawOverlay(now) {
   o.fillStyle = '#ff0'; QP.forEach(p => o.fillRect(p[0] - 8, p[1] - 8, 16, 16));
   o.fillStyle = '#f90'; L.wins.forEach(w => { const [x, y] = applyH(Hm, w.x + w.w, w.y + w.h); o.fillRect(x - 8, y - 8, 16, 16); });
   o.fillStyle = '#0f0'; o.font = '14px monospace';
-  o.fillText('EDIT · yellow = wall corners · orange = resize window · drag inside an arch = move it · X export · I import · R reset · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
+  o.fillText('build ' + BUILD + ' · EDIT · yellow = wall corners · orange = resize window · drag inside an arch = move it · X export · I import · R reset · E exit · scene ' + (lockScene >= 0 ? lockScene + 1 : 'auto'), 12, 20);
 }
 
 /* ================= Interaction ================= */
@@ -511,6 +514,16 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 const startEl = document.getElementById('start');
 if (params.has('nostart') || edit) startEl.remove();
 else startEl.addEventListener('click', () => { startEl.remove(); toggleFs(); keepAwake(); });
+
+console.log('xmas build', BUILD);
+async function checkUpdate() {
+  try {
+    const r = await fetch(location.pathname + '?_=' + Date.now(), { cache: 'no-store' });
+    const m = (await r.text()).match(/const BUILD = '([^']+)'/);
+    if (m && m[1] !== BUILD && !document.fullscreenElement) location.reload();
+  } catch (e) {}
+}
+setInterval(checkUpdate, 30000);
 
 requestAnimationFrame(frame);
 })();
