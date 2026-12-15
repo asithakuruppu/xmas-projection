@@ -28,21 +28,21 @@
 
 /* ================= Config ================= */
 const W = 1600, H = 900, S = 1.25;          // wall texture units / backing scale
-const BUILD = '1797321693';   // changes on every deploy; the page reloads itself when it sees a newer one
+const BUILD = '1797327453';   // changes on every deploy; the page reloads itself when it sees a newer one
 const SCENE_SECONDS = 20, FADE_SECONDS = 3, SCENES = 4;
-const STORE_KEY = 'xmas-wall-v2';
+const STORE_KEY = 'xmas-wall-v3';
 const BAKED_LAYOUT = null;                  // paste exported JSON here to ship a fixed alignment
 
 const DEF = {
   q: [[.08,.06],[.92,.06],[.92,.94],[.08,.94]],   // wall corners TL,TR,BR,BL (screen, normalized)
-  wins: [{ x: 360, y: 200, w: 340, h: 620 }, { x: 910, y: 200, w: 340, h: 620 }], // windows in wall units
-  mask: { x: 730, y: 0, w: 140, h: 900 }                                         // pillar: nothing is projected here
+  wins: [{ x: 450, y: 200, w: 340, h: 620 }],                                       // the one arched window, wall units
+  mask: { x: 1005, y: 0, w: 150, h: 900 }                                        // the pillar (animated candy-cane column)
 };
 const clone = o => JSON.parse(JSON.stringify(o));
 let L = clone(DEF);
 try {
   const s = BAKED_LAYOUT || JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-  if (s && s.q && s.wins && s.wins.length === 2) { L = s; if (!L.mask) L.mask = clone(DEF.mask); }
+  if (s && s.q && s.wins && s.wins.length === 1) { L = s; if (!L.mask) L.mask = clone(DEF.mask); }
 } catch (e) {}
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(L)); } catch (e) {} };
 
@@ -105,7 +105,7 @@ function sdfWin(w, x, y) {
   if (dx > 0 && dy > 0) return Math.hypot(dx, dy);
   return Math.max(dx, dy);
 }
-const sdfAll = (x, y) => Math.min(sdfWin(L.wins[0], x, y), sdfWin(L.wins[1], x, y));
+const sdfAll = (x, y) => Math.min(...L.wins.map(w => sdfWin(w, x, y)));
 
 /* ================= Glow sprites ================= */
 const sprites = {};
@@ -214,7 +214,7 @@ function updateSnow(t, dt) {
   }
   for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .0003 - heap[i] * .0006);
   for (const cp of cap) for (let i = 0; i < CAPN; i++) cp[i] = Math.max(0, cp[i] * .996);
-  for (let wi = 0; wi < 2; wi++) if (capFill(wi) >= 1) crashCap(wi);
+  for (let wi = 0; wi < L.wins.length; wi++) if (capFill(wi) >= 1) crashCap(wi);
   chunks = chunks.filter(k => {
     if ((k.wait -= dt) > 0) return true;
     k.vy += 1400 * dt; k.vx *= 1 - .3 * dt; k.x += k.vx * dt; k.y += k.vy * dt;
@@ -331,13 +331,12 @@ function lightBulb(x, y, i, t) {
   glow(x, y, 20 + 9 * b, PAL[Math.floor(i) % PAL.length], b);
 }
 function scLights(t) {
-  const [a, b] = L.wins;
+  const a = L.wins[0], m = L.mask;
   swag(0, 40, a.x + a.w / 2, a.y - 36, 90, 18, t, 0);
-  swag(a.x + a.w / 2, a.y - 36, b.x + b.w / 2, b.y - 36, 110, 16, t, 7);
-  swag(b.x + b.w / 2, b.y - 36, W, 40, 90, 18, t, 3);
+  swag(a.x + a.w / 2, a.y - 36, W, 40, 130, 20, t, 5);
   for (const w of L.wins) { const n = 60; for (let i = 0; i < n; i++) { const [x, y] = archPoint(i / n, w, 18); lightBulb(x, y, i * 1.5, t * 1.2); } }
-  // light droplets hanging from the garland between windows
-  const mx = (a.x + a.w + b.x) / 2;
+  // light droplets hanging in the gap between the window and the pillar
+  const mx = (a.x + a.w + m.x) / 2;
   for (let k = 0; k < 5; k++) lightBulb(mx + (k - 2) * 16, a.y + 20 + k * 38 + Math.sin(t * 2 + k) * 4, k * 2, t);
 }
 
@@ -348,8 +347,8 @@ function scRipples(t) {
 const orn = Array.from({ length: 10 }, (_, i) => ({ th: 0, om: 0, i }));
 const ORN_X = [70, 160, 250, 0, 0, 1350, 1440, 1530]; // 3 left, gap(2 slots computed), 3 right
 function scOrn(t, dt) {
-  const [a, b] = L.wins, gx = (a.x + a.w + b.x) / 2;
-  const xs = [a.x * .22, a.x * .55, a.x * .88, gx - 28, gx + 28, b.x + b.w + (W - b.x - b.w) * .15, b.x + b.w + (W - b.x - b.w) * .5, b.x + b.w + (W - b.x - b.w) * .85];
+  const a = L.wins[0], m = L.mask, gx = (a.x + a.w + m.x) / 2, re = m.x + m.w;
+  const xs = [a.x * .22, a.x * .55, a.x * .88, gx - 28, gx + 28, re + (W - re) * .2, re + (W - re) * .55, re + (W - re) * .88];
   xs.forEach((x, i) => {
     const o2 = orn[i]; let Ln = 110 + rnd(i + 4) * 260;
     for (let y = 40; y < Ln; y += 10) if (sdfAll(x, y + 26) < 70) { Ln = Math.max(60, y - 10); break; }
