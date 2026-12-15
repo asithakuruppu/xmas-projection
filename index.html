@@ -132,7 +132,7 @@ function burst(x, y, n) {
 let imp = null;
 
 /* ================= Snow ================= */
-const flakes = Array.from({ length: 420 }, (_, i) => ({ x: rnd(i) * W, y: rnd(i + 5) * H, r: 1.8 + rnd(i + 9) * 3.2, vy: 40 + rnd(i + 20) * 55, vx: 0, ph: rnd(i + 40) * 10 }));
+const flakes = Array.from({ length: 520 }, (_, i) => ({ x: rnd(i) * W, y: rnd(i + 5) * H, r: 1.8 + rnd(i + 9) * 3.2, vy: 40 + rnd(i + 20) * 55, vx: 0, ph: rnd(i + 40) * 10 }));
 const BIN = 8, NB = Math.ceil(W / BIN) + 1, heap = new Float32Array(NB);
 const heapAt = x => heap[clamp(Math.floor(x / BIN), 0, NB - 1)];
 const TURBO = params.has('turbo') ? 25 : 1, CAPN = 48, cap = [new Float32Array(CAPN), new Float32Array(CAPN)];
@@ -168,9 +168,25 @@ function updateSnow(t, dt) {
   for (let i = 0; i < NB; i++) heap[i] = Math.max(0, heap[i] - .0008);
   for (const cp of cap) for (let i = 0; i < CAPN; i++) cp[i] = Math.max(0, cp[i] - .0006);
 }
-function drawSnow(a) {
+function drawSnow(a) {            // flakes behind the garland
   ga(.9 * a); c.fillStyle = '#fff';
-  for (const f of flakes) { c.beginPath(); c.arc(f.x, f.y, f.r, 0, TAU); c.fill(); }
+  flakes.forEach((f, i) => { if (i % 4 === 0) return; c.beginPath(); c.arc(f.x, f.y, f.r, 0, TAU); c.fill(); });
+}
+function drawFrontSnow() {        // every 4th flake falls in front of the garland
+  c.globalAlpha = .95; c.fillStyle = '#ffffff'; c.beginPath();
+  flakes.forEach((f, i) => { if (i % 4 === 0) { c.moveTo(f.x + f.r * 1.2, f.y); c.arc(f.x, f.y, f.r * 1.2, 0, TAU); } });
+  c.fill(); c.globalAlpha = 1;
+}
+function drawGlassSnow(t) {       // snow seen falling through the window glass
+  L.wins.forEach((w, wi) => {
+    c.save(); archPath(w.x, w.y, w.w, w.h); c.clip(); ga(.85); c.fillStyle = '#fff'; c.beginPath();
+    for (let i = 0; i < 110; i++) {
+      const sp = 28 + rnd(i + wi * 200 + 9) * 40, r = 1.6 + rnd(i + wi * 200 + 3) * 2.6;
+      const x = w.x + rnd(i + wi * 200) * w.w + Math.sin(t * .7 + i) * 12, y = w.y + ((t * sp + rnd(i + wi * 200 + 7) * w.h) % w.h);
+      c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU);
+    }
+    c.fill(); c.restore();
+  });
 }
 function drawPile() {
   c.globalAlpha = 1; c.fillStyle = '#f2f7ff';
@@ -231,7 +247,7 @@ function winTree(t) {
 function scBase(t) {   // constant layer: moonlit wash + falling snow
   const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(30,50,120,.55)'); g.addColorStop(1, 'rgba(10,20,60,.25)');
   ga(1); c.fillStyle = g; c.fillRect(0, 0, W, H);
-  drawSnow(1);
+  drawSnow(1); drawGlassSnow(t);
 }
 
 function swag(x0, y0, x1, y1, sag, n, t, ph) {
@@ -424,7 +440,7 @@ function frame(now) {
   if (eR > .01) { A = eR; scRipples(t); }
   if (eO > .01) { A = eO; scOrn(t, dt); }
   A = 1; outlines('#ffe2b0', 4, .8);
-  A = 1; c.globalCompositeOperation = 'source-over'; archGarland(t); drawPile(); c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
+  A = 1; c.globalCompositeOperation = 'source-over'; archGarland(t); drawFrontSnow(); drawPile(); c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
   c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
   if (edit) {
     c.strokeStyle = 'rgba(0,255,255,.35)'; c.lineWidth = 1; c.beginPath();
