@@ -228,11 +228,10 @@ function winTree(t) {
 }
 
 /* ================= Scenes (all drawn in wall units, window-aware) ================= */
-function scSnow(t, dt) {
-  // soft moonlight wash on wall with window-edge rim light
+function scBase(t) {   // constant layer: moonlit wash + falling snow
   const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(30,50,120,.55)'); g.addColorStop(1, 'rgba(10,20,60,.25)');
   ga(1); c.fillStyle = g; c.fillRect(0, 0, W, H);
-  winCandle(t); drawSnow(1); outlines('#ffd9a0', 4, .9);
+  drawSnow(1);
 }
 
 function swag(x0, y0, x1, y1, sag, n, t, ph) {
@@ -249,20 +248,16 @@ function lightBulb(x, y, i, t) {
 }
 function scLights(t) {
   const [a, b] = L.wins;
-  ga(1); c.fillStyle = 'rgba(40,0,10,.35)'; c.fillRect(0, 0, W, H);
-  winGlass(t * .6); // subtle colour inside glass
   swag(0, 40, a.x + a.w / 2, a.y - 36, 90, 18, t, 0);
   swag(a.x + a.w / 2, a.y - 36, b.x + b.w / 2, b.y - 36, 110, 16, t, 7);
   swag(b.x + b.w / 2, b.y - 36, W, 40, 90, 18, t, 3);
   for (const w of L.wins) { const n = 60; for (let i = 0; i < n; i++) { const [x, y] = archPoint(i / n, w, 18); lightBulb(x, y, i * 1.5, t * 1.2); } }
-  outlines('#ff6a3d', 3, .8);
   // light droplets hanging from the garland between windows
   const mx = (a.x + a.w + b.x) / 2;
   for (let k = 0; k < 5; k++) lightBulb(mx + (k - 2) * 16, a.y + 20 + k * 38 + Math.sin(t * 2 + k) * 4, k * 2, t);
 }
 
 function scRipples(t) {
-  ga(1); c.fillStyle = 'rgba(8,10,40,.45)'; c.fillRect(0, 0, W, H);
   for (let i = 0; i < 70; i++) { const x = rnd(i) * W, y = rnd(i + 70) * H; if (sdfAll(x, y) < 25) continue; glow(x, y, 8 + 10 * rnd(i + 3), '#ffe9a8', .25 + .75 * Math.max(0, Math.sin(t * 1.6 + i * 3.3))); }
   c.save();
   // clip OUT the windows so waves only travel over the plaster
@@ -277,7 +272,6 @@ function scRipples(t) {
     }
   });
   c.restore();
-  winGlass(t); outlines('#fff2cf', 4, .9);
 }
 
 const orn = Array.from({ length: 10 }, (_, i) => ({ th: 0, om: 0, i }));
@@ -285,7 +279,6 @@ const ORN_X = [70, 160, 250, 0, 0, 1350, 1440, 1530]; // 3 left, gap(2 slots com
 function scOrn(t, dt) {
   const [a, b] = L.wins, gx = (a.x + a.w + b.x) / 2;
   const xs = [a.x * .22, a.x * .55, a.x * .88, gx - 28, gx + 28, b.x + b.w + (W - b.x - b.w) * .15, b.x + b.w + (W - b.x - b.w) * .5, b.x + b.w + (W - b.x - b.w) * .85];
-  ga(1); c.fillStyle = 'rgba(10,30,15,.45)'; c.fillRect(0, 0, W, H);
   xs.forEach((x, i) => {
     const o2 = orn[i]; let Ln = 110 + rnd(i + 4) * 260;
     for (let y = 40; y < Ln; y += 10) if (sdfAll(x, y + 26) < 70) { Ln = Math.max(60, y - 10); break; }
@@ -305,9 +298,13 @@ function scOrn(t, dt) {
   c.save(); c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = 'italic bold 104px Georgia, serif';
   const gl = 30 + 12 * Math.sin(t * 3); c.shadowColor = '#ff9a2e'; c.shadowBlur = gl * S; ga(1); c.fillStyle = '#ffd98a';
   c.fillText('Merry Christmas', W / 2, 92); c.restore();
-  winTree(t); drawSnow(.5); outlines('#a8c8ff', 4, .9);
 }
-const SCENE_FNS = [scSnow, scLights, scRipples, scOrn];
+const sm = x => x * x * (3 - 2 * x);
+const env = (t, P, ph) => sm(clamp(.5 + .75 * Math.sin(TAU * (t / P + ph)), 0, 1));   // slow in/out, ~27% fully on
+function winWeights(t) {                            // window interiors crossfade gently, always sum to ~1
+  const u = ((t / 75) % 1) * 3;
+  return [0, 1, 2].map(k => { let d = Math.abs(u - (k + .5)); d = Math.min(d, 3 - d); return sm(clamp(1 - (d - .25) / .5, 0, 1)); });
+}
 
 /* ================= Decorated pine garland around each arch (all scenes) ================= */
 const GOFF = 22;                                   // garland centre-line offset from window edge
@@ -418,14 +415,15 @@ function frame(now) {
   c.setTransform(S, 0, 0, S, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
   c.fillStyle = '#000'; c.fillRect(0, 0, W, H);
   c.globalCompositeOperation = 'lighter';
-  let idx, next, f = 0;
-  if (lockScene >= 0) { idx = next = lockScene; }
-  else {
-    const cyc = t / SCENE_SECONDS, local = (cyc % 1) * SCENE_SECONDS; idx = Math.floor(cyc) % SCENES; next = (idx + 1) % SCENES;
-    if (local > SCENE_SECONDS - FADE_SECONDS) f = (local - (SCENE_SECONDS - FADE_SECONDS)) / FADE_SECONDS;
-  }
-  if (idx === next) { A = 1; SCENE_FNS[idx](t, dt); }
-  else { A = 1 - f; SCENE_FNS[idx](t, dt); A = f; SCENE_FNS[next](t, dt); }
+  let wI, eL, eR, eO;
+  if (lockScene >= 0) { const k = lockScene; wI = [k === 0 ? 1 : 0, k === 1 || k === 2 ? 1 : 0, k === 3 ? 1 : 0]; eL = k === 1 ? 1 : 0; eR = k === 2 ? 1 : 0; eO = k === 3 ? 1 : 0; }
+  else { wI = winWeights(t); eL = env(t, 90, .15); eR = env(t, 110, .55); eO = env(t, 130, .85); }
+  A = 1; scBase(t);
+  [winCandle, winGlass, winTree].forEach((fn, k) => { if (wI[k] > .01) { A = wI[k]; fn(t); } });
+  if (eL > .01) { A = eL; scLights(t); }
+  if (eR > .01) { A = eR; scRipples(t); }
+  if (eO > .01) { A = eO; scOrn(t, dt); }
+  A = 1; outlines('#ffe2b0', 4, .8);
   A = 1; c.globalCompositeOperation = 'source-over'; archGarland(t); drawPile(); c.globalCompositeOperation = 'lighter'; drawFx(t, dt);
   c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
   if (edit) {
